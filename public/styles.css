@@ -96,7 +96,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* Browsers without WebGL: a still photograph and the plain cover */
-.room.flat { background: url("/room/wide-dark.webp") 40% 50% / cover; }
+.room.flat { background: url("room/wide-dark.webp") 40% 50% / cover; }
 .flat-cover { position: absolute; z-index: 1; left: var(--edge); top: 36%; width: min(30vw, 34vh); box-shadow: 0 14px 40px rgb(0 0 0 / .5); }
 
 /* Matches pickLayout() in room-math.js */

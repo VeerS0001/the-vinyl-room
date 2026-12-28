@@ -52,7 +52,16 @@ The app uses Authorization Code with PKCE (no client secret in the browser) and 
 npm test
 ```
 
-## 5. Deploy to Vercel
+## 5. Publish the site
+
+### GitHub Pages
+
+1. In the repository, open Settings, then Pages, and set the source to GitHub Actions.
+2. Put your Spotify Client ID in `public/config.json`. It is public by design; never put the client secret there.
+3. In the Spotify dashboard, add `https://<your-name>.github.io/the-vinyl-room/` as another Redirect URI, including the final slash.
+4. Push to `main`. The workflow runs the tests, then publishes the `public` folder.
+
+### Vercel
 
 1. In Vercel, import this repository. It needs no build settings.
 2. Add the environment variable `SPOTIFY_CLIENT_ID`. The client secret is not used.

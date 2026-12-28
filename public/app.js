@@ -15,8 +15,12 @@ function toast(message) {
 }
 
 async function loadConfig() {
-  try { return await (await fetch("/api/config")).json(); }
-  catch { return { spotifyClientId: "", spotifyRedirectUri: `${location.origin}/` }; }
+  // Spotify sends people back to this page's own address, which on GitHub Pages is a subfolder.
+  const here = new URL(".", location.origin + location.pathname).href;
+  // GitHub Pages has no server, so the public Client ID comes from a file there.
+  const source = location.hostname.endsWith(".github.io") ? "config.json" : "api/config";
+  try { return { spotifyRedirectUri: here, ...(await (await fetch(source)).json()) }; }
+  catch { return { spotifyClientId: "", spotifyRedirectUri: here }; }
 }
 const config = await loadConfig();
 

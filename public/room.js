@@ -184,11 +184,11 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
   async function useLayout(name) {
     if (state.layout === name) return;
     state.layout = name;
-    const geometry = await (await fetch(`/room/${name}.json`)).json();
+    const geometry = await (await fetch(`room/${name}.json`)).json();
     const { swing, drop, track } = geometry.arm;
     const total = swing + drop + track;
     const [dark, light, first] = await Promise.all([
-      loadImage(`/room/${name}-dark.webp`), loadImage(`/room/${name}-light.webp`), loadImage(`/room/${name}-arm-00.webp`)
+      loadImage(`room/${name}-dark.webp`), loadImage(`room/${name}-light.webp`), loadImage(`room/${name}-arm-00.webp`)
     ]);
     if (state.layout !== name) return;
     state.geometry = geometry;
@@ -209,7 +209,7 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
     resize();
     // The rest of the arm's travel arrives in the background; frames are decoded as they are needed.
     for (let i = 0; i < total; i++) {
-      fetch(`/room/${name}-arm-${String(i).padStart(2, "0")}.webp`).then((r) => (r.ok ? r.blob() : null)).then((blob) => {
+      fetch(`room/${name}-arm-${String(i).padStart(2, "0")}.webp`).then((r) => (r.ok ? r.blob() : null)).then((blob) => {
         if (blob && state.layout === name) { state.frames[i] = blob; wake(); }
       }).catch(() => {});
     }
