@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1c0f08" />
+  <meta name="description" content="A listening room for whatever is playing on your Spotify." />
+  <title>The Vinyl Room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:ital@0;1&family=Reenie+Beanie&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="room" id="stage">
+    <canvas id="room" role="img" aria-label="A turntable on a wooden table, beside an empty record sleeve"></canvas>
+    <img class="flat-cover" id="flat-cover" alt="" hidden>
+
+    <header class="topbar">
+      <a class="wordmark" href="/">The Vinyl Room</a>
+      <div class="top-actions">
+        <button class="text-button" id="spotify-connect">Connect Spotify</button>
+        <button class="icon-button" id="lyrics-toggle" aria-label="Lyrics" title="Lyrics" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h10M5 17h6"/><path class="off" d="M4 20L20 4"/></svg>
+        </button>
+        <button class="icon-button" id="settings-toggle" aria-label="Open Spotify connection">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="now">
+      <div aria-live="polite">
+        <h1 id="track-title">Put a record on</h1>
+        <p id="track-artist">Connect Spotify and play a song.</p>
+      </div>
+    </section>
+
+    <div class="lyrics" id="lyrics" hidden><ol id="lyric-lines"></ol></div>
+
+    <section class="transport" aria-label="Playback">
+      <div class="buttons">
+        <button class="icon-button" id="previous" aria-label="Previous track">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M19 5.5v13L8.5 12z"/><path d="M6 5.5v13"/></svg>
+        </button>
+        <button class="icon-button play" id="play" aria-label="Play">
+          <svg class="when-paused" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M7.5 4.5v15L20 12z"/></svg>
+          <svg class="when-playing" viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M6.500 5h3.600v14H6.500zM13.900 5h3.600v14h-3.600z"/></svg>
+        </button>
+        <button class="icon-button" id="next" aria-label="Next track">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M5 5.500v13L15.500 12z"/><path d="M18 5.500v13"/></svg>
+        </button>
+      </div>
+      <div class="progress">
+        <span id="elapsed">0:00</span>
+        <input type="range" class="seek" id="seek" min="0" max="1000" value="0" aria-label="Seek within the song" disabled>
+        <span id="duration">0:00</span>
+      </div>
+    </section>
+  </main>
+
+  <aside class="drawer" id="settings-drawer" aria-label="Spotify connection" inert>
+    <button class="icon-button drawer-close" id="settings-close" aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <h2>Spotify</h2>
+    <p id="spotify-status">Not connected</p>
+    <button class="text-button" id="spotify-connect-drawer">Connect Spotify</button>
+    <p>You sign in on Spotify's own page, so this app never sees your password.</p>
+    <p id="setup-note">First time here? The app needs a Spotify Client ID in its <code>.env</code> file. The README has the steps.</p>
+  </aside>
+  <div class="backdrop" id="drawer-backdrop"></div>
+  <div class="toast" id="toast" role="status"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,128 @@
+:root {
+  --ink: #1e0e06;       /* lettering on the lit wall */
+  --cream: #f3e2c7;     /* lettering on the dark table */
+  --brass: #dca766;
+  --shade: #1c0f08;
+  --edge: clamp(20px, 3.2vw, 48px);
+  --serif: "Libre Caslon Text", Georgia, "Times New Roman", serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; background: var(--shade); }
+body { color: var(--cream); font: 16px/1.5 var(--serif); overflow: hidden; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--cream); outline-offset: 3px; }
+
+/* The room */
+.room { position: relative; height: 100vh; height: 100svh; overflow: hidden; }
+#room { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s ease; }
+.room.ready #room { opacity: 1; }
+/* The near edge of the table falls into shadow, which also keeps the controls legible */
+.room::after { content: ""; position: absolute; inset: auto 0 0; height: 34%; pointer-events: none;
+  background: linear-gradient(to top, rgb(16 7 3 / .82), rgb(16 7 3 / .5) 38%, transparent); }
+
+.topbar { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center;
+  padding: max(18px, env(safe-area-inset-top)) var(--edge) 0; color: var(--ink); }
+.wordmark { color: inherit; text-decoration: none; font-size: 15px; font-style: italic; }
+.top-actions { display: flex; align-items: center; gap: 10px; color: var(--cream); }
+
+.icon-button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+.icon-button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon-button .solid { fill: currentColor; }
+.topbar .icon-button, .text-button { background: rgb(28 14 7 / .72); }
+.text-button { min-height: 44px; padding: 0 20px; border-radius: 22px; color: var(--cream); font-size: 15px; transition: background .2s; }
+.text-button:hover, .topbar .icon-button:hover { background: rgb(28 14 7 / .92); }
+.text-button:disabled { opacity: .6; cursor: default; }
+
+/* The song, lettered on the wall above its sleeve. app.js supplies the sleeve's position. */
+.now { position: absolute; z-index: 1; left: var(--sleeve-x, 12vw); bottom: calc(100% - var(--sleeve-y, 32vh) + clamp(16px, 3vh, 34px));
+  width: var(--now-width, 34vw); color: var(--ink); mix-blend-mode: multiply; transition: opacity .35s ease; }
+.now.changing { opacity: 0; }
+.now h1 { margin: 0; font-size: clamp(27px, min(3.5vw, 5.6vh), 58px); font-weight: 400; line-height: 1.1; letter-spacing: -.018em; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; padding-bottom: .08em; }
+.now p { margin: .5em 0 0; font-size: clamp(16px, 1.35vw, 21px); line-height: 1.35;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+/* Lyrics, on the bare wall above the record. app.js supplies the record's position. */
+.room { --size: clamp(14px, min(2vw, 3.1vh), 40px); --lyrics-height: calc(var(--size) * 5.1); }
+.lyrics { position: absolute; z-index: 1; left: var(--record-x, 50vw); bottom: calc(100% - var(--record-y, 52vh) + clamp(10px, 2.4vh, 28px)); transform: translateX(-50%);
+  width: var(--lyrics-width, 30vw); height: var(--lyrics-height); overflow: hidden; color: var(--ink); text-align: center; mix-blend-mode: multiply;
+  -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
+.lyrics ol { position: relative; margin: 0; padding: 0; list-style: none; font-size: var(--size); line-height: 1.25; letter-spacing: -.01em; text-wrap: balance; transition: transform .55s cubic-bezier(.3, .7, .2, 1); }
+.lyrics li { padding-bottom: .36em; opacity: 0; overflow-wrap: anywhere; transition: opacity .45s ease; }
+.lyrics li.soon { opacity: .48; }
+.lyrics li.sung { opacity: 1; }
+#lyrics-toggle .off { display: none; }
+#lyrics-toggle[aria-pressed="false"] .off { display: block; }
+
+/* Controls, on the near edge of the table */
+.transport { position: absolute; z-index: 2; left: 50%; bottom: max(clamp(14px, 2.8vh, 30px), env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: min(700px, 100% - 2 * var(--edge)); display: flex; align-items: center; gap: 28px; }
+.buttons { display: flex; align-items: center; gap: 8px; }
+.buttons .icon-button { transition: color .2s, transform .12s; }
+.buttons .icon-button:hover { color: var(--brass); }
+.buttons .icon-button:active { transform: scale(.94); }
+.buttons .play { width: 56px; height: 56px; }
+.buttons .play svg { width: 34px; height: 34px; }
+.play .when-playing, .playing .play .when-paused { display: none; }
+.playing .play .when-playing { display: block; }
+.progress { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; font-size: 14px; font-variant-numeric: tabular-nums lining-nums; }
+.progress span { min-width: 2.6em; }
+.progress span:first-child { text-align: right; }
+
+.seek { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 28px; margin: 0; background: transparent; cursor: pointer; }
+.seek:disabled { cursor: default; opacity: .45; }
+.seek::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(90deg, var(--brass) var(--progress, 0%), rgb(243 226 199 / .32) var(--progress, 0%)); }
+.seek::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -5px; border-radius: 50%; background: var(--cream); }
+.seek::-moz-range-track { height: 2px; background: rgb(243 226 199 / .32); }
+.seek::-moz-range-progress { height: 2px; background: var(--brass); }
+.seek::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--cream); }
+
+/* Spotify connection */
+.drawer { position: fixed; z-index: 10; inset: 0 0 0 auto; width: min(380px, 100%); padding: 28px 32px; background: #21120a; overflow-y: auto;
+  transform: translateX(100%); visibility: hidden; transition: transform .3s ease, visibility .3s; }
+.drawer.open { transform: none; visibility: visible; box-shadow: -20px 0 60px rgb(0 0 0 / .5); }
+.drawer-close { margin: 0 -10px 24px auto; }
+.drawer h2 { margin: 0; font-size: 30px; font-weight: 400; }
+.drawer p { margin: 6px 0 22px; color: #d3bb99; }
+.drawer .text-button { margin-bottom: 26px; background: var(--brass); color: var(--ink); }
+.drawer code { font-size: .92em; }
+.backdrop { position: fixed; inset: 0; z-index: 9; background: rgb(0 0 0 / .5); opacity: 0; pointer-events: none; transition: opacity .3s; }
+.backdrop.show { opacity: 1; pointer-events: auto; }
+
+.toast { position: fixed; z-index: 20; top: max(20px, env(safe-area-inset-top)); left: 50%; width: max-content; max-width: min(420px, calc(100vw - 32px)); padding: 12px 20px;
+  background: var(--cream); color: var(--ink); font-size: 15px; opacity: 0; pointer-events: none; transform: translate(-50%, -12px); transition: opacity .25s, transform .25s; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Browsers without WebGL: a still photograph and the plain cover */
+.room.flat { background: url("/room/wide-dark.webp") 40% 50% / cover; }
+.flat-cover { position: absolute; z-index: 1; left: var(--edge); top: 36%; width: min(30vw, 34vh); box-shadow: 0 14px 40px rgb(0 0 0 / .5); }
+
+/* Matches pickLayout() in room-math.js */
+@media (max-aspect-ratio: 92/100) {
+  .transport { flex-direction: column; gap: 12px; bottom: max(26px, env(safe-area-inset-bottom)); }
+  .buttons { gap: 26px; }
+  .buttons .play { width: 64px; height: 64px; }
+  .progress { flex: none; width: 100%; }
+  .now h1 { font-size: clamp(26px, min(8vw, 4.6vh), 52px); }
+  /* Above the record here is the dark front of the ledge: room for two rows, in light lettering */
+  .room { --size: var(--ledge-size, 18px); --lyrics-height: calc(var(--size) * 2.5); }
+  .lyrics { bottom: calc(100% - var(--record-y, 58vh) + var(--size) * .2); color: var(--cream); mix-blend-mode: normal; -webkit-mask-image: none; mask-image: none; }
+  .lyrics li { padding-bottom: 0; }
+  .lyrics li[data-long] { font-size: .8em; }
+}
+/* Nearly square windows leave little wall above the sleeve */
+@media (min-aspect-ratio: 60/100) and (max-aspect-ratio: 92/100) {
+  .wordmark { visibility: hidden; }
+  .now { width: calc(var(--now-width, 80vw) - 124px); }
+  .now h1 { font-size: clamp(24px, 3.8vh, 40px); -webkit-line-clamp: 1; }
+  .now p { margin-top: .2em; -webkit-line-clamp: 1; }
+}
+@media (max-height: 480px) {
+  .wordmark { visibility: hidden; }
+  .now h1, .now p { -webkit-line-clamp: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; }
+}
