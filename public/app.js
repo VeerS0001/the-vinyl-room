@@ -22,6 +22,7 @@ import { createFriends, identity } from "./friends.js";
 import { createFriendsPanel } from "./friends-panel.js";
 import { createAccount } from "./account.js";
 import { beatIn } from "./beat.js";
+import { keepFresh } from "./fresh.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { view: null, receivedAt: 0, demo: 0, scrubbing: false };
@@ -1607,3 +1608,6 @@ if (friendCode) {
 poll();
 startWebPlayer();
 openRoom();
+
+// Not while a song is on, in a room, or with something open
+keepFresh({ busy: () => Boolean(state.view?.isPlaying && !state.view.demo) || Boolean(party) || turning || Boolean(document.querySelector(".drawer.open")) });
