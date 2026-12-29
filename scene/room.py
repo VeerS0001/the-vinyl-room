@@ -7,6 +7,9 @@ The website shows photographs of this scene. Run with Blender's Python package (
     python room.py --layout wide --mode arm --frames 0-12 --out plates
     python room.py --layout wide --mode bare  --out plates          # just the platter, with the record lifted off
 
+Add --place pub (or beach, rooftop, cyberpunk, cabin, cafe) for the same table somewhere else;
+backdrops.py says where those views come from.
+
 An installed Blender works too: blender -b --python room.py -- --layout wide --mode bare
 
 dark + light let the page relight any album cover: cover = dark + (light - dark) * artwork.
@@ -24,7 +27,11 @@ from mathutils import Vector
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--layout", choices=["wide", "tall"], default="wide")
-ap.add_argument("--mode", choices=["dark", "light", "arm", "bare", "beauty"], default="beauty")
+ap.add_argument("--mode", choices=["dark", "light", "arm", "bare", "beauty", "player", "unlit"], default="beauty")
+ap.add_argument("--place", choices=["home", "pub", "beach", "rooftop", "cyberpunk", "cabin", "cafe"], default="home")
+ap.add_argument("--player", choices=["turntable", "radio", "laptop", "stereo"], default="turntable", help="what the music comes from; needs --mode player")
+ap.add_argument("--places-only", action="store_true", help="with --mode player: only note where its parts are, without taking the picture")
+ap.add_argument("--photos", default="photos", help="folder of Poly Haven photographs, see backdrops.py")
 ap.add_argument("--frames", default="0")
 ap.add_argument("--scale", type=float, default=1.0)
 ap.add_argument("--samples", type=int, default=128)
@@ -277,7 +284,7 @@ def vinyl():
     aniso = n.math("MULTIPLY", n.math("SUBTRACT", 1.0, gap), 0.88)
     tangent = n.node("ShaderNodeTangent", 0, {"direction_type": "RADIAL", "axis": "Z"})
     height = n.math("ADD", n.math("MULTIPLY", loud, 0.6), n.math("MULTIPLY", gap, -0.8))
-    return n.principled(Base_Color=(0.0065, 0.006, 0.006), Roughness=rough, Anisotropic=aniso, Tangent=tangent,
+    return n.principled(Base_Color=PRESSINGS.get(args.place, (0.0065, 0.006, 0.006)), Roughness=rough, Anisotropic=aniso, Tangent=tangent,
                         Specular_IOR_Level=0.62, Normal=n.bump(height, 0.10, 0.00025))
 
 
@@ -311,7 +318,13 @@ def clear_glass(name, tint):
     return n.mat
 
 
+UNLIT = args.mode == "unlit"  # the same picture with the lamp switched off
+OFF = {"bulb": (0.62, 0.58, 0.50), "tube bulb": (0.60, 0.58, 0.54), "neon blue": (0.42, 0.46, 0.50), "neon pink": (0.50, 0.42, 0.45), "under dome": (0.30, 0.27, 0.23)}
+
+
 def glow(name, color, strength):
+    if UNLIT and name in OFF:
+        return plain(name, OFF[name], 0.18, Coat_Weight=0.5)
     n = Nodes(name)
     n.t.links.new(n.node("ShaderNodeEmission", Color=color, Strength=strength), n.out.inputs[0])
     return n.mat
@@ -333,10 +346,83 @@ else:
     COVER = plain("cover", (a, a, a), 0.42, Coat_Weight=0.25, Coat_Roughness=0.2)
     LABEL = plain("label", (a, a, a), 0.6)
 
+# The desk suits the place -------------------------------------------------------------
+def planks(name, dark, mid, light, width, gloss, coat, knots=0.0, wear=0.0):
+    """Boards side by side, running left to right, each cut from a different tree."""
+    n = Nodes(name)
+    c = n.coords()
+    split = n.t.nodes.new("ShaderNodeSeparateXYZ")
+    n.t.links.new(c, split.inputs[0])
+    row = n.math("DIVIDE", split.outputs[1], width)
+    board = n.math("FLOOR", row)
+    across = n.math("SUBTRACT", row, board)
+    own = n.node("ShaderNodeTexWhiteNoise", 0, props={"noise_dimensions": "1D"}, W=board)
+    shift = n.node("ShaderNodeCombineXYZ", X=n.math("MULTIPLY", own, 9.0), Y=n.math("MULTIPLY", own, 3.0), Z=0.0)
+    at = n.node("ShaderNodeVectorMath", 0, props={"operation": "ADD"}, i0=c, i1=shift)
+    grain = n.noise(n.node("ShaderNodeMapping", Vector=at, Scale=(3.2, 70.0, 1.0)), 2.2, 9.0, 0.62, 0.9)
+    broad = n.noise(n.node("ShaderNodeMapping", Vector=at, Scale=(1.4, 13.0, 1.0)), 1.7, 4.0, 0.5, 1.6)
+    value = n.math("ADD", n.math("MULTIPLY", grain, 0.62), n.math("MULTIPLY", broad, 0.38))
+    tone = n.ramp(value, [(0.30, dark), (0.50, mid), (0.70, light)])
+    tone = n.mix(n.math("MULTIPLY", own, 0.34), tone, dark)
+    if knots:
+        spots = n.node("ShaderNodeTexVoronoi", 0, Vector=n.node("ShaderNodeMapping", Vector=at, Scale=(3.4, 9.0, 1.0)), Scale=1.0)
+        tone = n.mix(n.math("MULTIPLY", n.ramp(spots, [(0.05, (1, 1, 1)), (0.17, (0, 0, 0))]), knots), tone, [v * 0.30 for v in dark])
+    if wear:
+        tone = n.mix(n.math("MULTIPLY", n.ramp(n.noise(c, 7.0, 7.0, 0.65), [(0.46, (0, 0, 0)), (0.68, (1, 1, 1))]), wear), tone, (0.52, 0.48, 0.43))
+    gap = n.math("LESS_THAN", n.math("MINIMUM", across, n.math("SUBTRACT", 1.0, across)), 0.0011 / width)
+    tone = n.mix(gap, tone, (0.006, 0.004, 0.003))
+    height = n.math("SUBTRACT", n.math("MULTIPLY", grain, 0.5), n.math("MULTIPLY", gap, 1.5))
+    return n.principled(Base_Color=tone, Roughness=n.math("MULTIPLY_ADD", grain, 0.18, gloss), Coat_Weight=coat, Coat_Roughness=0.10, Normal=n.bump(height, 0.35, 0.0011))
+
+
+def marble():
+    n = Nodes("marble")
+    c = n.coords()
+    drift = n.noise(c, 3.0, 8.0, 0.6, 1.2)
+    bent = n.node("ShaderNodeVectorMath", 0, props={"operation": "ADD"}, i0=c, i1=n.node("ShaderNodeCombineXYZ", X=drift, Y=n.math("MULTIPLY", drift, 0.7), Z=0.0))
+    veins = lambda scale, wide: n.ramp(n.math("ABSOLUTE", n.math("SUBTRACT", n.noise(bent, scale, 5.0, 0.52, 0.6), 0.5)), [(0.0, (1, 1, 1)), (wide, (0, 0, 0))])
+    tone = n.mix(n.math("MULTIPLY", n.noise(c, 2.0, 5.0, 0.5), 0.35), (0.72, 0.69, 0.64), (0.50, 0.48, 0.45))
+    tone = n.mix(n.math("MULTIPLY", veins(2.1, 0.030), 0.62), tone, (0.17, 0.155, 0.145))
+    tone = n.mix(n.math("MULTIPLY", veins(5.5, 0.018), 0.30), tone, (0.24, 0.20, 0.165))
+    return n.principled(Base_Color=tone, Roughness=0.20, Coat_Weight=0.5, Coat_Roughness=0.06)
+
+
+def stone():
+    """Cast concrete, sealed: cloudy, pitted, faintly polished."""
+    n = Nodes("concrete")
+    c = n.coords()
+    cloud, grit = n.noise(c, 4.5, 8.0, 0.6, 0.4), n.noise(c, 230.0, 3.0, 0.6)
+    tone = n.ramp(n.math("ADD", n.math("MULTIPLY", cloud, 0.8), n.math("MULTIPLY", grit, 0.2)), [(0.32, (0.085, 0.087, 0.095)), (0.52, (0.155, 0.156, 0.163)), (0.72, (0.240, 0.238, 0.238))])
+    pits = n.ramp(n.node("ShaderNodeTexVoronoi", 0, Vector=c, Scale=62.0), [(0.05, (1, 1, 1)), (0.11, (0, 0, 0))])
+    pits = n.math("MULTIPLY", pits, n.math("GREATER_THAN", n.noise(c, 21.0), 0.56))
+    tone = n.mix(n.math("MULTIPLY", pits, 0.7), tone, (0.03, 0.03, 0.034))
+    return n.principled(Base_Color=tone, Roughness=n.math("MULTIPLY_ADD", cloud, 0.30, 0.22), Coat_Weight=0.25, Coat_Roughness=0.2, Normal=n.bump(n.math("SUBTRACT", n.math("MULTIPLY", grit, 0.3), pits), 0.4, 0.0009))
+
+
+def black_metal():
+    """Powder-black steel under a clear coat, smeared by use, so the neon runs down it."""
+    n = Nodes("black metal")
+    c = n.coords()
+    smear = n.noise(n.node("ShaderNodeMapping", Vector=c, Scale=(2.0, 5.0, 1.0)), 3.0, 7.0, 0.6, 1.0)
+    fine = n.noise(n.node("ShaderNodeMapping", Vector=c, Scale=(4.0, 900.0, 1.0)), 1.0, 3.0, 0.6)
+    return n.principled(Base_Color=n.mix(smear, (0.008, 0.008, 0.012), (0.024, 0.023, 0.032)), Metallic=0.35, Roughness=n.math("ADD", n.math("MULTIPLY_ADD", smear, 0.30, 0.06), n.math("MULTIPLY", fine, 0.10)),
+                        Coat_Weight=0.8, Coat_Roughness=0.07)
+
+
+DESKS = {
+    "pub": lambda: wood("bar top", (0.022, 0.0055, 0.0028), (0.062, 0.0150, 0.0065), (0.130, 0.034, 0.0135), gloss=0.16, coat=1.0),
+    "cyberpunk": black_metal, "rooftop": stone, "cafe": marble,
+    "beach": lambda: planks("driftwood", (0.150, 0.118, 0.090), (0.290, 0.240, 0.190), (0.430, 0.375, 0.310), 0.125, 0.52, 0.0, knots=0.35, wear=0.35),
+    "cabin": lambda: planks("pine", (0.140, 0.060, 0.021), (0.290, 0.142, 0.054), (0.430, 0.245, 0.108), 0.142, 0.36, 0.25, knots=0.85),
+}
+DESK = DESKS[args.place]() if args.place in DESKS else TABLE
+
 # The room -----------------------------------------------------------------------------
 WALL_Y = 0.43
-box("wall", (6, 0.1, 4), (0, WALL_Y + 0.05, 1.2), plaster(), 0)
-box("table", (3.4, 1.35, 0.04), (0, WALL_Y - 0.675 - 0.002, -0.02), TABLE, 0.004)
+HOME = args.place == "home"
+if HOME:
+    box("wall", (6, 0.1, 4), (0, WALL_Y + 0.05, 1.2), plaster(), 0)
+box("table", (3.4, 1.35, 0.04), (0, WALL_Y - 0.675 - 0.002, -0.02), DESK, 0.004)
 
 
 def turntable():
@@ -490,6 +576,164 @@ def lamp(loc, s=1.0, strength=105):
     lathe("bulb", [(r * s, z * s) for r, z in bulb], loc, glow("bulb", (1.0, 0.60, 0.29), strength), 64)
 
 
+def opal(name, color, strength, tint=(0.95, 0.93, 0.90)):
+    """Milk glass, lit from inside: brightest facing you, softer towards the rim."""
+    n = Nodes(name)
+    facing = n.node("ShaderNodeLayerWeight", out=1, Blend=0.35)
+    if UNLIT:
+        strength = 0.0
+    lit = n.node("ShaderNodeEmission", Color=color, Strength=n.math("MULTIPLY", n.math("SUBTRACT", 1.0, n.math("MULTIPLY", facing, 0.62)), strength))
+    skin = n.node("ShaderNodeBsdfPrincipled", **{"Base Color": tint, "Roughness": 0.12, "Coat Weight": 0.6, "Coat Roughness": 0.04})
+    n.t.links.new(n.node("ShaderNodeAddShader", i0=lit, i1=skin), n.out.inputs[0])
+    return n.mat
+
+
+def spot(loc, radius, power, color):
+    """The light itself, hidden inside a flame or a shade, so it falls off and throws shadows as it should."""
+    if UNLIT:
+        return
+    light = bpy.data.lights.new("lamp light", "POINT")
+    light.energy, light.color, light.shadow_soft_size = power, color, radius
+    obj = bpy.data.objects.new("glowing", light)
+    scene.collection.objects.link(obj)
+    obj.location = loc
+    obj.visible_camera = obj.visible_transmission = False
+
+
+def flame(loc, s, strength):
+    """A candle flame, leaning a little: blue at the wick, white-gold, then orange at the tip."""
+    if UNLIT:
+        return
+    n = Nodes("flame")
+    height = n.t.nodes.new("ShaderNodeTexCoord").outputs["Generated"]
+    split = n.t.nodes.new("ShaderNodeSeparateXYZ")
+    n.t.links.new(height, split.inputs[0])
+    hue = n.ramp(split.outputs[2], [(0.0, (0.10, 0.16, 0.60)), (0.14, (0.75, 0.42, 0.18)), (0.40, (1.0, 0.70, 0.30)), (1.0, (1.0, 0.34, 0.06))])
+    n.t.links.new(n.node("ShaderNodeEmission", Color=hue, Strength=strength), n.out.inputs[0])
+    shape = [(0, 0), (0.0032, 0.0015), (0.0056, 0.0070), (0.0062, 0.0120), (0.0050, 0.0200), (0.0029, 0.0285), (0.0011, 0.0350), (0, 0.0385)]
+    lathe("flame", [(r * s, z * s) for r, z in shape], loc, n.mat, 48, rot=(0.03, 0.06, 0), sharp=180)
+
+
+def scaled(points, s):
+    return [(r * s, z * s) for r, z in points]
+
+
+def arc(radius, z, start, stop, steps=24, squash=1.0):
+    """Points round part of a circle, in degrees, for a lathe."""
+    turn = [math.radians(start + (stop - start) * k / steps) for k in range(steps + 1)]
+    return [(max(0.0, radius * math.cos(t)), z + radius * squash * math.sin(t)) for t in turn]
+
+
+def bankers_lamp(loc, s, strength):
+    """The pub: green glass over brass."""
+    lathe("base", scaled([(0, 0), (0.056, 0), (0.058, 0.003), (0.056, 0.008), (0.044, 0.012), (0.018, 0.018), (0.0085, 0.030), (0.0068, 0.05)], s), loc, BRASS, 128, sharp=50)
+    lathe("stem", scaled([(0.0062, 0.04), (0.0062, 0.150), (0.0095, 0.153), (0.0095, 0.158), (0.0062, 0.161), (0.0062, 0.222), (0.0100, 0.226), (0.0085, 0.234), (0.004, 0.240), (0, 0.241)], s), loc, BRASS, 64, sharp=50)
+    n = Nodes("green glass")
+    lit = n.node("ShaderNodeEmission", Color=(0.012, 0.40, 0.10), Strength=0.0 if UNLIT else 0.42)
+    skin = n.node("ShaderNodeBsdfPrincipled", **{"Base Color": (0.004, 0.100, 0.035), "Roughness": 0.08, "Coat Weight": 1.0, "Coat Roughness": 0.03})
+    n.t.links.new(n.node("ShaderNodeAddShader", i0=lit, i1=skin), n.out.inputs[0])
+    # Half a barrel, open underneath, rounded at both ends
+    half, deep, tall, verts, faces, rows, cols = 0.092 * s, 0.044 * s, 0.056 * s, [], [], 40, 28
+    for i in range(rows + 1):
+        u = -1 + 2 * i / rows
+        close = (1 - abs(u) ** 7) ** 0.5
+        for k in range(cols + 1):
+            t = math.pi * k / cols
+            verts.append((u * half, -math.cos(t) * deep * (0.55 + 0.45 * close), math.sin(t) * tall * max(0.08, close)))
+    for i in range(rows):
+        for k in range(cols):
+            a = i * (cols + 1) + k
+            faces.append((a, a + 1, a + cols + 2, a + cols + 1))
+    mesh = bpy.data.meshes.new("shade")
+    mesh.from_pydata(verts, [], faces)
+    shade = link(bpy.data.objects.new("shade", mesh), n.mat)
+    shade.location = loc + Vector((0, -0.006 * s, 0.176 * s))
+    shade.rotation_euler = (math.radians(9), 0, math.radians(-7))
+    thick = shade.modifiers.new("thick", "SOLIDIFY")
+    thick.thickness = 0.0024 * s
+    tube("pull", [loc + Vector((0.040, -0.012, 0.176)) * s, loc + Vector((0.041, -0.012, 0.125)) * s], 0.0009 * s, BRASS)
+    lathe("bead", scaled([(0, -0.005), (0.0035, -0.003), (0.0042, 0), (0.003, 0.004), (0, 0.006)], s), loc + Vector((0.041, -0.012, 0.121)) * s, BRASS, 32)
+    under = area("under shade", loc + Vector((0, -0.008, 0.186)) * s, loc + Vector((0, -0.03, 0)) * s, (0.12 * s, 0.03 * s), 0.030 * strength * s, (1.0, 0.68, 0.36))
+    under.visible_camera = False
+    if UNLIT:
+        under.data.energy = 0.0
+    lathe("tube bulb", scaled([(0, -0.055), (0.009, -0.052), (0.010, 0.050), (0, 0.055)], s), loc + Vector((0, -0.008, 0.190)) * s, glow("tube bulb", (1.0, 0.68, 0.36), 9), 32, rot=(0, math.pi / 2, 0))
+
+
+def neon_ring(loc, s, strength):
+    """The neon city: two bent tubes on a black steel block."""
+    steel = plain("black steel", (0.016, 0.016, 0.019), 0.22, 0.6, Coat_Weight=0.6)
+    lathe("block", scaled([(0, 0), (0.047, 0), (0.049, 0.002), (0.049, 0.021), (0.047, 0.023), (0, 0.023)], s), loc, steel, 96, sharp=40)
+    lathe("collar", scaled([(0.0085, 0.022), (0.0085, 0.040), (0.007, 0.042), (0, 0.042)], s), loc, CHROME, 48, sharp=40)
+    ring = lambda radius, k=16: [loc + Vector((radius * math.sin(2 * math.pi * i / k), 0.004 * math.sin(4 * math.pi * i / k), 0.127 + radius * -math.cos(2 * math.pi * i / k))) * s for i in range(k)]
+    tube("neon blue", ring(0.082), 0.0040 * s, glow("neon blue", (0.02, 0.62, 1.0), 0.13 * strength), True)
+    tube("neon pink", ring(0.058), 0.0034 * s, glow("neon pink", (1.0, 0.035, 0.42), 0.13 * strength), True)
+    for z in (0.045, 0.069, 0.185, 0.209):  # the little clips that hold them
+        lathe("clip", scaled([(0, -0.003), (0.0056, -0.003), (0.0056, 0.003), (0, 0.003)], s), loc + Vector((0, 0.006, z)) * s, steel, 24, rot=(math.pi / 2, 0, 0))
+    spot(loc + Vector((0, -0.02, 0.127)) * s, 0.05 * s, 0.020 * strength, (0.35, 0.45, 1.0))
+    tube("strut", [loc + Vector((0, 0.013, 0.02)) * s, loc + Vector((0, 0.013, 0.21)) * s], 0.0026 * s, steel)
+
+
+def candle(loc, s, strength):
+    """The beach: a church candle in a tall glass, burnt down a little."""
+    lathe("dish", scaled([(0, 0), (0.054, 0), (0.060, 0.004), (0.061, 0.009), (0.058, 0.010), (0.052, 0.006), (0, 0.006)], s), loc, WALNUT, 128, sharp=40)
+    n = Nodes("wax")
+    split = n.t.nodes.new("ShaderNodeSeparateXYZ")
+    n.t.links.new(n.t.nodes.new("ShaderNodeTexCoord").outputs["Generated"], split.inputs[0])
+    warm = n.ramp(split.outputs[2], [(0.35, (0, 0, 0)), (0.80, (0.22, 0.075, 0.014)), (1.0, (0.95, 0.36, 0.075))])
+    n.principled(**{"Base Color": (0.80, 0.70, 0.54), "Roughness": 0.42, "Subsurface Weight": 0.6, "Subsurface Radius": (0.02, 0.009, 0.004), "Subsurface Scale": 0.6,
+                           "Emission Color": warm, "Emission Strength": 0.0 if UNLIT else 1.5})
+    lathe("wax", scaled([(0, 0.006), (0.031, 0.006), (0.032, 0.009), (0.032, 0.103), (0.0315, 0.108), (0.029, 0.110), (0.024, 0.106), (0.012, 0.102), (0, 0.101)], s), loc, n.mat, 128, sharp=70)
+    tube("wick", [loc + Vector((0, 0, 0.100)) * s, loc + Vector((0.0005, 0, 0.108)) * s, loc + Vector((0.0022, 0, 0.114)) * s], 0.0010 * s, BLACK)
+    flame(loc + Vector((0.001, 0, 0.109)) * s, s * 1.12, 46)
+    outer = [(0.0480, 0.010), (0.0495, 0.012), (0.0500, 0.215), (0.0494, 0.2168)]
+    lathe("glass", scaled(outer + [(r - 0.0021, z) for r, z in reversed(outer)], s), loc, clear_glass("hurricane glass", (0.985, 0.985, 0.97)), 128, sharp=60)
+    spot(loc + Vector((0.001, 0, 0.131)) * s, 0.011 * s, 0.030 * strength, (1.0, 0.47, 0.15))
+
+
+def globe(loc, s, strength):
+    """The rooftop: a moon on a brass stand."""
+    lathe("stand", scaled([(0, 0), (0.044, 0), (0.046, 0.003), (0.044, 0.007), (0.020, 0.011), (0.0095, 0.019), (0.0078, 0.034), (0.0078, 0.060), (0.013, 0.070), (0.024, 0.078), (0.027, 0.083), (0.025, 0.086), (0, 0.086)], s), loc, BRASS, 128, sharp=50)
+    lathe("globe", scaled(arc(0.0680, 0.1490, -68, 90, 48), s), loc, opal("moon glass", (1.0, 0.60, 0.29), 0.030 * strength), 160, sharp=180)
+    spot(loc + Vector((0, -0.075, 0.149)) * s, 0.03 * s, 0.020 * strength, (1.0, 0.62, 0.32))
+
+
+def lantern(loc, s, strength):
+    """The cabin: a paraffin storm lantern."""
+    enamel = plain("enamel", (0.150, 0.012, 0.008), 0.24, 0.0, Coat_Weight=0.8, Coat_Roughness=0.08)
+    iron = plain("old tin", (0.30, 0.285, 0.265), 0.34, 1.0)
+    lathe("tank", scaled([(0, 0), (0.050, 0), (0.054, 0.004), (0.055, 0.012), (0.054, 0.030), (0.048, 0.039), (0.030, 0.043), (0.026, 0.047), (0.026, 0.056), (0.031, 0.059), (0.031, 0.063), (0, 0.063)], s), loc, enamel, 128, sharp=40)
+    lathe("filler", scaled([(0, 0), (0.0085, 0), (0.0085, 0.008), (0, 0.009)], s), loc + Vector((0.038, -0.018, 0.038)) * s, iron, 32, sharp=40)
+    outer = [(0.0270, 0.063), (0.0330, 0.076), (0.0390, 0.094), (0.0400, 0.106), (0.0370, 0.124), (0.0300, 0.143), (0.0262, 0.158)]
+    lathe("chimney", scaled(outer + [(r - 0.0016, z) for r, z in reversed(outer)], s), loc, clear_glass("lantern glass", (0.98, 0.97, 0.94)), 128, sharp=70)
+    lathe("cap", scaled([(0.0285, 0.156), (0.0330, 0.158), (0.0340, 0.163), (0.0270, 0.168), (0.0220, 0.176), (0.0220, 0.196), (0.0300, 0.200), (0.0290, 0.205), (0.0150, 0.213), (0, 0.215)], s), loc, enamel, 128, sharp=40)
+    lathe("burner", scaled([(0.016, 0.062), (0.0165, 0.070), (0.010, 0.077), (0.006, 0.079), (0, 0.079)], s), loc, BRASS, 64, sharp=40)
+    for side in (-1, 1):  # the air tubes that make the frame
+        tube("frame", [loc + Vector((side * x, 0.004, z)) * s for x, z in ((0.047, 0.030), (0.0585, 0.060), (0.0600, 0.115), (0.0555, 0.165), (0.0400, 0.186), (0.0210, 0.188))], 0.0046 * s, enamel)
+    for z in (0.092, 0.118):  # wire guard
+        r = 0.0425 if z < 0.1 else 0.0410
+        tube("guard", [loc + Vector((r * math.cos(t), r * math.sin(t), z)) * s for t in [2 * math.pi * k / 12 for k in range(12)]], 0.0011 * s, iron, True)
+    tube("bail", [loc + Vector((x, 0.016 + 0.014 * (1 - (x / 0.057) ** 2), z)) * s for x, z in ((-0.057, 0.162), (-0.050, 0.205), (-0.026, 0.234), (0, 0.241), (0.026, 0.234), (0.050, 0.205), (0.057, 0.162))], 0.0015 * s, iron)
+    flame(loc + Vector((0, 0, 0.077)) * s, s * 1.30, 60)
+    spot(loc + Vector((0, 0, 0.105)) * s, 0.013 * s, 0.026 * strength, (1.0, 0.50, 0.18))
+
+
+def mushroom(loc, s, strength):
+    """The café: one piece of blown glass on another."""
+    smoke = plain("amber foot", (0.42, 0.150, 0.030), 0.10, 0.0, Coat_Weight=1.0, Transmission_Weight=0.35)
+    lathe("foot", scaled([(0, 0), (0.049, 0), (0.053, 0.004), (0.052, 0.012), (0.042, 0.026), (0.028, 0.044), (0.020, 0.068), (0.0175, 0.096), (0.0185, 0.126), (0.022, 0.142), (0, 0.142)], s), loc, smoke, 160, sharp=60)
+    lathe("rim", scaled([(0.021, 0.139), (0.0235, 0.140), (0.0235, 0.146), (0.021, 0.147)], s), loc, BRASS, 96, sharp=40)
+    dome = [(0.0800, 0.1480), (0.0815, 0.1510)] + arc(0.0815, 0.1520, 2, 90, 40, 0.98)
+    lathe("dome", scaled(dome, s), loc, opal("dome glass", (1.0, 0.58, 0.27), 0.021 * strength), 160, sharp=180)
+    lathe("under", scaled([(0.0800, 0.1482), (0.060, 0.1500), (0.022, 0.1500)], s), loc, glow("under dome", (1.0, 0.62, 0.31), 0.060 * strength), 128, sharp=180)
+    spot(loc + Vector((0, 0, 0.130)) * s, 0.02 * s, 0.022 * strength, (1.0, 0.62, 0.32))
+
+
+LAMPS = {"pub": bankers_lamp, "cyberpunk": neon_ring, "beach": candle, "rooftop": globe, "cabin": lantern, "cafe": mushroom}
+def stand_lamp(loc, s=1.0, strength=105):
+    LAMPS.get(args.place, lamp)(Vector(loc), s, strength)
+
+
 def papers(loc, turn):
     """A few loose liner-note sheets. Returns the top sheet's corners (TL, TR, BR, BL)."""
     n = Nodes("paper")
@@ -537,12 +781,268 @@ def beam(name, loc, target, size, spread, power, color):
     obj.data.spread = math.radians(spread)
 
 
-turntable()
+# How each place is lit: a colour for the lights that favour the table, the light from the view
+# itself (where from, size, power, colour), and what the metal and lacquer see all around.
+MOODS = {
+    "pub": {"key": (1.0, 0.70, 0.56), "wash": 0.42, "lamp": 0.80, "around": ((0.150, 0.060, 0.150), 0.40), "view": [
+        ((-1.45, 0.75, 0.95), (0.5, 0.9), 11.0, (1.0, 0.04, 0.48)), ((1.55, 0.95, 1.00), (0.5, 0.9), 15.0, (0.06, 0.28, 1.0))]},
+    "beach": {"key": (1.0, 0.76, 0.60), "wash": 0.80, "lamp": 0.50, "around": ((0.52, 0.36, 0.36), 0.40), "view": [
+        ((0.9, 1.9, 0.75), (1.6, 0.5), 10.0 if WIDE else 24.0, (1.0, 0.50, 0.22))]},
+    "rooftop": {"key": (1.0, 0.74, 0.52), "wash": 0.62, "lamp": 0.95, "around": ((0.070, 0.085, 0.170), 0.55), "view": [
+        ((-1.3, 1.6, 1.3), (1.4, 0.8), 9.0, (0.36, 0.50, 1.0))]},
+    "cyberpunk": {"key": (0.86, 0.70, 1.0), "wash": 0.40, "lamp": 0.55, "around": ((0.085, 0.040, 0.170), 0.55), "view": [
+        ((-1.35, 0.85, 0.80), (0.25, 1.3), 19.0, (1.0, 0.04, 0.50)), ((1.45, 0.95, 0.90), (0.25, 1.3), 20.0, (0.02, 0.62, 1.0))]},
+    "cabin": {"key": (1.0, 0.76, 0.54), "wash": 0.70, "lamp": 1.05, "around": ((0.150, 0.190, 0.290), 0.45), "view": [
+        ((-0.5, 1.7, 1.2), (2.4, 1.0), 13.0, (0.50, 0.68, 1.0))]},
+    "cafe": {"key": (1.0, 0.80, 0.60), "wash": 0.85, "lamp": 0.80, "around": ((0.200, 0.145, 0.100), 0.45), "view": [
+        ((0.2, 1.5, 1.5), (1.4, 0.6), 9.0, (1.0, 0.74, 0.46))]},
+}
+# The pressing suits the place. Swirls and glowing rings turn, so the page draws those itself.
+PRESSINGS = {
+    "pub": (0.200, 0.006, 0.035), "beach": (0.400, 0.105, 0.012), "rooftop": (0.008, 0.016, 0.060),
+    "cyberpunk": (0.0060, 0.0055, 0.0090), "cabin": (0.400, 0.450, 0.520), "cafe": (0.115, 0.050, 0.022),
+}
+
+
+def outdoors(mood):
+    """Relights the table for the open air, and gives it an edge to stand at."""
+    for light in [o for o in scene.collection.objects if o.type == "LIGHT"]:
+        if light.name.startswith("wall wash"):
+            bpy.data.objects.remove(light)
+            continue
+        light.data.energy *= mood["wash"]
+        light.data.color = mood["key"]
+    for loc, size, power, color in mood["view"]:
+        area("view light", loc, (0, 0.05, 0.12), size, power, color).visible_camera = False
+    if args.place == "cabin":  # a deep sill with a little snow blown along it
+        box("sill", (3.4, 0.10, 0.045), (0, WALL_Y + 0.055, 0.0205), WALNUT, 0.004)
+    if args.place == "rooftop":  # party lights, strung between poles that are out of sight
+        z, y = (0.735, 0.62) if WIDE else (1.02, 0.60)
+        half = 1.0 if WIDE else 0.55
+        points = [(x, y, z + 0.16 * (x / half) ** 2 - 0.02) for x in [half * (k / 8 - 1) for k in range(17)]]
+        tube("cable", points, 0.0022, BLACK)
+        for k, (x, yy, zz) in enumerate(points[1::2]):
+            lathe("cap", [(0, 0), (0.007, 0), (0.007, 0.018), (0, 0.020)], (x, yy, zz - 0.022), BLACK, 24)
+            lathe("party bulb", [(0, -0.034), (0.008, -0.031), (0.0125, -0.022), (0.0125, -0.014), (0.007, -0.002), (0, 0)], (x, yy, zz - 0.021),
+                  glow(f"party {k}", (1.0, 0.58, 0.24), 26), 32)
+
+
+# The other players ---------------------------------------------------------------------
+# Each notes where its moving parts are, so the page can draw them: marks holds flat faces as four
+# corners (top left, top right, bottom right, bottom left), and cones the middle and rims of a speaker.
+marks, cones, spots = {}, [], {}
+FRONT = (math.pi / 2, 0, 0)  # turns a lathe to face the camera
+
+
+class Bench:
+    """A turned, scaled spot on the table to build something on."""
+    def __init__(self, turn=0.0, s=1.0, at=(0, 0, 0)):
+        self.turn, self.s, self.at = math.radians(turn), s, TT + Vector(at)
+        global players_turn, players_scale
+        players_turn, players_scale = self.turn, self.s
+
+    def p(self, x, y, z):
+        c, q = math.cos(self.turn), math.sin(self.turn)
+        return self.at + Vector((x * c - y * q, x * q + y * c, z)) * self.s
+
+    def box(self, name, size, loc, mat, bevel=0.002, tilt=0.0):
+        return box(name, [v * self.s for v in size], self.p(*loc), mat, bevel * self.s, rot=(tilt, 0, self.turn))
+
+    def lathe(self, name, profile, loc, mat, steps=96, front=False, sharp=40):
+        return lathe(name, [(r * self.s, z * self.s) for r, z in profile], self.p(*loc), mat, steps, rot=(math.pi / 2, 0, self.turn) if front else (0, 0, self.turn), sharp=sharp)
+
+    def text(self, words, size, loc, mat):
+        curve = bpy.data.curves.new("words", "FONT")
+        curve.body, curve.size, curve.align_x, curve.align_y = words, size * self.s, "CENTER", "CENTER"
+        obj = bpy.data.objects.new("words", curve)
+        scene.collection.objects.link(obj)
+        curve.materials.append(mat)
+        obj.location, obj.rotation_euler = self.p(*loc), (math.pi / 2, 0, self.turn)
+
+    def spot(self, name, x, y, z):
+        spots[name] = list(self.p(x, y, z))
+
+    def face(self, name, x0, x1, z0, z1, y):
+        marks[name] = [self.p(x0, y, z1), self.p(x1, y, z1), self.p(x1, y, z0), self.p(x0, y, z0)]
+
+
+def grille(color):
+    n = Nodes("grille cloth")
+    c = n.coords((1, 1, 1))
+    split = n.t.nodes.new("ShaderNodeSeparateXYZ")
+    n.t.links.new(c, split.inputs[0])
+    weave = n.math("MULTIPLY", n.math("SINE", n.math("MULTIPLY", split.outputs[0], 2600.0)), n.math("SINE", n.math("MULTIPLY", split.outputs[2], 2600.0)))
+    tone = n.mix(n.math("MULTIPLY_ADD", weave, 0.5, 0.5), [v * 0.45 for v in color], color)
+    return n.principled(Base_Color=tone, Roughness=0.9, Normal=n.bump(weave, 0.6, 0.0006))
+
+
+def knob_on(b, x, z, y, radius, mat=None, deep=0.017):
+    b.lathe("knob skirt", [(0, 0), (radius * 1.18, 0), (radius * 1.18, 0.002), (0, 0.002)], (x, y, z), BLACK, front=True)
+    b.lathe("knob", [(0, 0), (radius, 0), (radius * 1.01, 0.001), (radius * 0.96, deep - 0.0015), (radius * 0.9, deep), (0, deep + 0.0004)], (x, y, z), mat or BRASS, front=True)
+
+
+def radio():
+    b = Bench(-5, 1.0 if WIDE else 0.98, (0.015, 0.02, 0))
+    w, d, h, front = 0.390, 0.135, 0.205, -0.0675
+    for x in (-0.15, 0.15):
+        for y in (-0.045, 0.045):
+            b.lathe("foot", [(0, 0), (0.010, 0), (0.012, 0.010), (0, 0.010)], (x, y, 0), BRASS, 40)
+    b.box("cabinet", (w, d, h), (0, 0, 0.010 + h / 2), WALNUT, 0.018)
+    b.box("face", (w - 0.030, 0.004, h - 0.030), (0, front - 0.0005, 0.010 + h / 2), CREAM, 0.010)
+    b.box("cloth", (0.196, 0.004, 0.150), (-0.074, front - 0.0022, 0.1125), grille((0.36, 0.24, 0.12)), 0.006)
+    for k in range(9):
+        b.box("slat", (0.0028, 0.005, 0.150), (-0.160 + k * 0.0215, front - 0.0052, 0.1125), BRASS, 0.001)
+    # The dial: lit from behind, printed with the stations
+    x0, x1, z0, z1 = 0.040, 0.165, 0.118, 0.182
+    b.box("dial frame", (x1 - x0 + 0.010, 0.006, z1 - z0 + 0.010), ((x0 + x1) / 2, front - 0.003, (z0 + z1) / 2), BRASS, 0.003)
+    b.box("dial", (x1 - x0, 0.003, z1 - z0), ((x0 + x1) / 2, front - 0.0055, (z0 + z1) / 2), glow("dial", (1.0, 0.58, 0.20), 0.62), 0.001)
+    ink = plain("dial ink", (0.03, 0.012, 0.006), 0.8)
+    for k, number in enumerate(("88", "92", "96", "100", "104", "108")):
+        b.text(number, 0.0105, (x0 + 0.013 + k * 0.0198, front - 0.0074, z1 - 0.017), ink)
+    for k in range(31):
+        tall = 0.010 if k % 5 == 0 else 0.0055
+        b.box("tick", (0.0007, 0.0006, tall), (x0 + 0.0130 + k * 0.0033, front - 0.0072, z0 + 0.026 + tall / 2), ink, 0)
+    b.face("dial", x0 + 0.004, x1 - 0.004, z0 + 0.004, z1 - 0.004, front - 0.0085)
+    knob_on(b, 0.070, 0.068, front - 0.003, 0.0205)
+    knob_on(b, 0.134, 0.068, front - 0.003, 0.0205)
+    b.spot("volume", 0.070, front - 0.020, 0.068)
+    b.spot("knob", 0.134, front - 0.020, 0.068)
+    jack(b, 0.158, front - 0.0025, 0.034)
+    for k in range(3):
+        b.box("key", (0.0085, 0.008, 0.013), (0.0905 + k * 0.0115, front - 0.005, 0.040), BLACK if k else BRASS, 0.0015)
+    tube("handle", [b.p(-0.13, 0.01, 0.213), b.p(-0.12, 0.01, 0.240), b.p(-0.08, 0.01, 0.248), b.p(0.08, 0.01, 0.248), b.p(0.12, 0.01, 0.240), b.p(0.13, 0.01, 0.213)], 0.0048 * b.s, BRASS)
+    if WIDE:
+        tube("aerial", [b.p(0.168, 0.045, 0.213), b.p(0.215, 0.050, 0.385)], 0.0016, CHROME)
+        lathe("tip", [(0, 0), (0.0034, 0.001), (0.0034, 0.006), (0, 0.007)], b.p(0.215, 0.050, 0.385), CHROME, 24)
+
+
+def laptop():
+    b = Bench(-4, 1.0 if WIDE else 0.98, (0.02, -0.01, 0))
+    metal = plain("aluminium", (0.52, 0.52, 0.54), 0.36, 1.0)
+    w, d = 0.345, 0.235
+    b.box("base", (w, d, 0.0135), (0, 0, 0.0085), metal, 0.0060)
+    b.box("well", (w - 0.040, 0.108, 0.0012), (0, 0.038, 0.0150), BLACK, 0.0004)
+    key = plain("key", (0.022, 0.022, 0.024), 0.55)
+    for row, (count, y) in enumerate(((14, 0.0835), (14, 0.0645), (13, 0.0455), (12, 0.0265), (0, 0.0075))):
+        pitch = (w - 0.044) / (count or 1)
+        for k in range(count):
+            b.box("key", (pitch - 0.0028, 0.0158, 0.0016), (-(w - 0.044) / 2 + pitch * (k + 0.5), y, 0.0162), key, 0.0006)
+    for x, wide in ((-0.128, 0.040), (-0.084, 0.040), (0, 0.118), (0.084, 0.040), (0.128, 0.040)):
+        b.box("key", (wide, 0.0158, 0.0016), (x, 0.0040, 0.0162), key, 0.0006)
+    b.box("trackpad", (0.118, 0.070, 0.0008), (0, -0.066, 0.0151), plain("pad", (0.46, 0.46, 0.48), 0.26, 1.0), 0.0004)
+    # The lid leans back from its hinge
+    lean, hinge, tall = math.radians(17), (0, d / 2 - 0.004, 0.0150), 0.226
+    up = lambda x, z, out=0.0: b.p(x, hinge[1] + z * math.sin(lean) - out * math.cos(lean), hinge[2] + z * math.cos(lean) + out * math.sin(lean) * -1)
+    def panel(name, size, z, out, mat, bevel):
+        o = box(name, [v * b.s for v in size], up(0, z, out), mat, bevel * b.s, rot=(-lean, 0, b.turn))
+        o.rotation_mode = "XYZ"
+        o.rotation_euler = (-lean, 0, b.turn)
+    panel("lid", (w, 0.0065, tall), tall / 2, 0, metal, 0.0030)
+    panel("bezel", (w - 0.006, 0.0012, tall - 0.006), tall / 2, 0.0036, BLACK, 0.0005)
+    panel("glass", (w - 0.018, 0.0006, tall - 0.024), tall / 2 + 0.003, 0.0044, glow("laptop glass", (0.55, 0.62, 0.95), 0.5), 0)
+    half, low, high = (w - 0.018) / 2, 0.015, tall - 0.009
+    b.spot("pad", 0.0, -0.066, 0.0156)
+    b.spot("jack", w / 2, 0.02, 0.0085)
+    b.spot("keys", 0.0, 0.045, 0.0172)
+    marks["screen"] = [up(-half, high, 0.005), up(half, high, 0.005), up(half, low, 0.005), up(-half, low, 0.005)]
+
+
+def speaker(b, x):
+    w, d, h, front = 0.128, 0.150, 0.232, -0.090
+    b.box("speaker", (w, d, h), (x, front + d / 2, h / 2 + 0.004), WALNUT, 0.004)
+    b.box("baffle", (w - 0.012, 0.003, h - 0.012), (x, front - 0.0005, h / 2 + 0.004), BLACK, 0.002)
+    cone = plain("cone", (0.030, 0.029, 0.028), 0.75)
+    for z, r in ((0.082, 0.050), (0.180, 0.023)):
+        b.lathe("ring", [(r * 1.12, 0), (r * 1.14, 0.002), (r * 1.10, 0.0042), (r * 0.98, 0.0042), (r * 0.96, 0.001)], (x, front - 0.002, z), SATIN, 128, True)
+        b.lathe("surround", [(r * 0.98, 0.0010), (r * 0.93, 0.0050), (r * 0.86, 0.0052), (r * 0.81, 0.0012)], (x, front - 0.002, z), RUBBER, 128, True)
+        b.lathe("cone", [(r * 0.82, 0.0012), (r * 0.34, -0.0010), (0, -0.0010)], (x, front - 0.002, z), cone, 128, True)
+        b.lathe("cap", [(r * 0.35, -0.0008), (r * 0.31, 0.0040), (r * 0.18, 0.0072), (0, 0.0084)], (x, front - 0.002, z), plain("dust cap", (0.05, 0.048, 0.046), 0.35), 96, True, 80)
+        cones.append([b.p(x, front - 0.004, z), b.p(x + r * 0.95, front - 0.004, z), b.p(x, front - 0.004, z + r * 0.95)])
+
+
+def deck(b, face, w, d, front):
+    """A cassette deck. Its well is left empty: the page puts in the tape and the door, so both can move."""
+    h, z0 = 0.092, 0.008
+    top = z0 + h
+    lit = plain("deck case", (0.030, 0.029, 0.030), 0.5)
+    ww, wh, deep, cx, cz = 0.114, 0.074, 0.026, -0.060, z0 + h / 2
+    b.box("deck body", (w, d - deep, h), (0, front + deep + (d - deep) / 2, z0 + h / 2), lit, 0.002)
+    left, right = -w / 2, w / 2
+    for x0, x1, a, c in ((left, cx - ww / 2, z0, top), (cx + ww / 2, right, z0, top), (cx - ww / 2, cx + ww / 2, z0, cz - wh / 2), (cx - ww / 2, cx + ww / 2, cz + wh / 2, top)):
+        b.box("deck side", (x1 - x0, deep, c - a), ((x0 + x1) / 2, front + deep / 2, (a + c) / 2), lit, 0)
+        b.box("deck face", (x1 - x0, 0.005, c - a), ((x0 + x1) / 2, front - 0.0025, (a + c) / 2), face, 0)
+    # Inside the well: two spindles, the heads and a small lamp
+    for x in (-0.0213, 0.0213):
+        b.lathe("spindle", [(0, 0), (0.0042, 0), (0.0042, 0.011), (0.0026, 0.014), (0, 0.014)], (cx + x, front + deep, cz + 0.004), plain("nylon", (0.55, 0.54, 0.50), 0.4), 40, True)
+    b.box("head", (0.016, 0.012, 0.009), (cx, front + deep - 0.006, cz - 0.029), CHROME, 0.001)
+    for x in (-0.024, 0.024):
+        b.lathe("roller", [(0, 0), (0.0050, 0), (0.0050, 0.010), (0, 0.010)], (cx + x, front + deep, cz - 0.029), RUBBER, 40, True)
+    # Piano keys, a counter and the socket for a pair of earphones
+    for k in range(5):
+        b.box("deck key", (0.0195, 0.011, 0.013), (0.0205 + k * 0.0215, front - 0.009, z0 + 0.020), CHROME if k != 1 else SATIN, 0.0014)
+    b.box("counter", (0.036, 0.002, 0.012), (0.030, front - 0.006, z0 + 0.064), BLACK, 0.0006)
+    b.text("0 4 7", 0.0085, (0.030, front - 0.0074, z0 + 0.064), plain("counter ink", (0.8, 0.78, 0.72), 0.6))
+    b.text("STEREO CASSETTE", 0.0056, (0.078, front - 0.0054, z0 + 0.0745), plain("deck ink", (0.03, 0.03, 0.035), 0.6))
+    jack(b, 0.112, front - 0.005, z0 + 0.056)
+    b.spot("tape", cx, front + deep - 0.014, cz)
+    b.spot("door", cx, front - 0.002, cz)
+    b.spot("play", 0.042, front - 0.015, z0 + 0.022)
+    b.face("counter", 0.013, 0.047, z0 + 0.058, z0 + 0.070, front - 0.0076)
+
+
+def jack(b, x, y, z):
+    b.lathe("jack ring", [(0.0021, 0), (0.0021, 0.0016), (0.0040, 0.0020), (0.0050, 0.0010), (0.0050, 0)], (x, y, z), BRASS, 48, True)
+    b.lathe("jack hole", [(0, 0.0004), (0.0023, 0.0004), (0.0023, 0)], (x, y, z), BLACK, 32, True)
+    b.spot("jack", x, y, z)
+
+
+def stereo():
+    b = Bench(0, 1.0 if WIDE else 0.86, (0.030 if WIDE else 0.0, 0.02, 0))
+    face = brushed("silver face", (0.70, 0.69, 0.67), 0.24, radial=False)
+    speaker(b, -0.208)
+    speaker(b, 0.208)
+    w, d, h, front = 0.268, 0.200, 0.108, -0.092
+    deck(b, face, w, d, front)
+    b = Bench(0, b.s, (b.at - TT) + Vector((0, 0, 0.098 * b.s)))
+    b.box("case", (w, d, h), (0, front + d / 2, 0.010 + h / 2), WALNUT, 0.003)
+    b.box("front", (w - 0.008, 0.006, h - 0.008), (0, front - 0.002, 0.010 + h / 2), face, 0.0016)
+    for x in (-0.10, 0.10):
+        b.lathe("foot", [(0, 0), (0.013, 0), (0.014, 0.010), (0, 0.010)], (x, front + 0.02, 0), RUBBER, 40)
+    # Two meters and the tuner, behind one dark window
+    b.box("window", (0.236, 0.002, 0.044), (0, front - 0.0055, 0.084), BLACK, 0.001)
+    ink = plain("meter ink", (0.02, 0.02, 0.03), 0.8)
+    for name, x in (("left", -0.083), ("right", -0.026)):
+        b.box("meter", (0.050, 0.001, 0.034), (x, front - 0.0069, 0.084), glow("meter", (1.0, 0.68, 0.32), 0.60), 0.0004)
+        for k in range(9):
+            t = math.radians(-44 + 11 * k)
+            tick = b.box("tick", (0.0007, 0.0005, 0.0045 if k % 2 else 0.0065), (x + math.sin(t) * 0.025, front - 0.0077, 0.069 + math.cos(t) * 0.025), ink, 0)
+            tick.rotation_euler = (0, t, b.turn)
+        b.face(name, x - 0.025, x + 0.025, 0.067, 0.101, front - 0.008)
+    b.box("tuner", (0.106, 0.001, 0.034), (0.060, front - 0.0069, 0.084), glow("tuner", (0.04, 0.26, 0.90), 0.30), 0.0004)
+    for k, number in enumerate(("88", "92", "96", "100", "104", "108")):
+        b.text(number, 0.0072, (0.018 + k * 0.0168, front - 0.0078, 0.093), glow("tuner ink", (0.70, 0.88, 1.0), 3.0))
+    b.face("tuner", 0.010, 0.110, 0.068, 0.100, front - 0.008)
+    knob_on(b, 0.098, 0.037, front - 0.005, 0.0190, SATIN, 0.022)
+    b.spot("knob", 0.098, front - 0.027, 0.037)
+    for x in (-0.102, -0.070, -0.038):
+        knob_on(b, x, 0.037, front - 0.005, 0.0095, SATIN, 0.015)
+    for k in range(4):
+        b.box("switch", (0.004, 0.013, 0.012), (0.000 + k * 0.016, front - 0.009, 0.037), CHROME, 0.001)
+
+
+before = set(scene.collection.objects)
+{"turntable": turntable, "radio": radio, "laptop": laptop, "stereo": stereo}[args.player]()
+if args.player != "turntable":
+    # A soft light that only their fronts see, so the table still matches the turntable's photograph
+    seen = bpy.data.collections.new("player")
+    for obj in set(scene.collection.objects) - before:
+        seen.objects.link(obj)
 corners = {}
 if WIDE:
     corners["sleeve"] = sleeve((-0.375, 0.165), 0.0, 6.0)
-    picture(0.200, 0.655, 0.46, 0.42)
-    lamp((0.500, 0.195, 0))
+    if HOME:
+        picture(0.200, 0.655, 0.46, 0.42)
+    stand_lamp((0.500, 0.195, 0), strength=105 * MOODS.get(args.place, {"lamp": 1})["lamp"])
     corners["paper"] = papers((0.478, -0.150), -9.0)
     area("window", (-1.1, -1.5, 1.35), (-0.15, 0.1, 0.12), (1.0, 1.2), 5.0, (1.0, 0.82, 0.64))
     beam("sleeve light", (-0.62, -0.75, 1.15), (-0.375, 0.165, 0.17), 0.22, 44, 1.0, (1.0, 0.80, 0.58))
@@ -550,19 +1050,26 @@ if WIDE:
     area("record light", (-0.16, 0.34, 1.05), tuple(SPINDLE + Vector((0, 0, 0.12))), (0.20, 0.05), 6.5, (1.0, 0.78, 0.55))
 else:
     # On a phone the sleeve and lamp stand on a low ledge behind the turntable.
-    box("ledge", (0.86, 0.165, 0.150), (0, WALL_Y - 0.0835, 0.075), WALNUT, 0.003)
+    box("ledge", (0.86, 0.165, 0.150), (0, WALL_Y - 0.0835, 0.075), WALNUT if HOME else DESK, 0.003)
     corners["sleeve"] = sleeve((-0.058, 0.345), 0.150, 0.0, 8.0)
-    lamp((0.200, 0.335, 0.150), 0.92, 90)
+    stand_lamp((0.200, 0.335, 0.150), 0.92, 90 * MOODS.get(args.place, {"lamp": 1})["lamp"])
     area("window", (-1.1, -1.5, 1.45), (-0.05, 0.1, 0.2), (1.0, 1.2), 5.0, (1.0, 0.82, 0.64))
     beam("sleeve light", (-0.40, -0.75, 1.35), (-0.058, 0.33, 0.33), 0.22, 44, 0.9, (1.0, 0.80, 0.58))
     area("wall wash", (-0.26, 0.20, 1.55), (-0.16, 0.43, 0.75), (0.35, 0.05), 3.4, (1.0, 0.66, 0.38))
     area("record light", (-0.10, 0.20, 1.15), tuple(SPINDLE + Vector((0, 0, 0.12))), (0.20, 0.05), 3.2, (1.0, 0.78, 0.55))
+
+if not HOME:
+    outdoors(MOODS[args.place])
 
 world = bpy.data.worlds.new("world")
 scene.world = world
 world.use_nodes = True
 world.node_tree.nodes["Background"].inputs[0].default_value = (0.060, 0.045, 0.036, 1)
 world.node_tree.nodes["Background"].inputs[1].default_value = 0.35
+if not HOME:
+    around, power = MOODS[args.place]["around"]
+    world.node_tree.nodes["Background"].inputs[0].default_value = (*around, 1)
+    world.node_tree.nodes["Background"].inputs[1].default_value = power
 
 # Camera -------------------------------------------------------------------------------
 cam_data = bpy.data.cameras.new("camera")
@@ -576,6 +1083,10 @@ else:
     cam_data.sensor_fit = "VERTICAL"
     cam_data.sensor_height = 36
 cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+if args.player != "turntable":
+    front = area("front light", (-0.55, -1.25, 0.62), tuple(TT + Vector((0, 0, 0.10))), (0.9, 0.5), 7.5, MOODS.get(args.place, {"key": (1.0, 0.82, 0.62)})["key"])
+    front.light_linking.receiver_collection = seen
+    front.visible_glossy = args.player != "laptop"
 cam_data.dof.use_dof = True
 cam_data.dof.focus_distance = (Vector((SPINDLE.x, 0.03, RECORD_Z)) - cam.location).length
 cam_data.dof.aperture_fstop = 5.0
@@ -623,6 +1134,38 @@ corners["record"] = [sp + Vector(o) for o in ((-R, R, 0), (R, R, 0), (R, -R, 0),
 W, H = SIZE
 
 
+def backdrop():
+    """Hangs the painted view behind the table so that it fills the photograph exactly."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from backdrops import paint
+    import numpy as np
+    h, w = (H // 2, W // 2)
+    edge = project((0, WALL_Y, 0) if WIDE else (0, WALL_Y, 0.15))[1]
+    view = np.ones((h, w, 4), np.float32)
+    view[..., :3] = paint(args.place, h, w, edge, photos=args.photos)[::-1]
+    picture = bpy.data.images.new("view", w, h, float_buffer=True)
+    picture.colorspace_settings.name = "Linear Rec.709"
+    picture.pixels.foreach_set(view.ravel())
+    picture.pack()
+    y, n, reach = 2.4, 48, 1.5
+    verts = [((i / n - 0.5) * 2 * reach * 2, y, (j / n - 0.5) * 2 * reach * 1.6) for j in range(n + 1) for i in range(n + 1)]
+    faces = [(j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i) for j in range(n) for i in range(n)]
+    mesh = bpy.data.meshes.new("view")
+    mesh.from_pydata(verts, [], faces)
+    layer = mesh.uv_layers.new(name="photo")
+    for loop in mesh.loops:
+        u, v = project(mesh.vertices[loop.vertex_index].co)
+        layer.data[loop.index].uv = (u, 1 - v)
+    m = Nodes("view")
+    seen = m.node("ShaderNodeTexImage", 0, {"image": picture, "extension": "EXTEND"}, Vector=m.node("ShaderNodeUVMap", 0, {"uv_map": "photo"}))
+    m.t.links.new(m.node("ShaderNodeEmission", Color=seen, Strength=1.0), m.out.inputs[0])
+    link(bpy.data.objects.new("view", mesh), m.mat, False)
+
+
+if not HOME:
+    backdrop()
+
+
 def frame(points, grid=8):
     """The rectangle of the picture, in pixels, that holds these points in the room."""
     pts = [project(p) for p in points]
@@ -636,6 +1179,8 @@ def frame(points, grid=8):
 # The part of the picture the tonearm (and its shadow) can touch, and the part the record can.
 arm_box = frame([PIVOT + Vector((dx, dy, z)) for dx in (-0.29, 0.075) for dy in (-0.275, 0.095) for z in (TOP, 0.175)])
 bare_box = frame([SPINDLE + Vector((dx, dy, z)) for dx in (-0.175, 0.175) for dy in (-0.175, 0.175) for z in (TOP, 0.14)])
+
+PLAYER_BOX = frame([TT + Vector((dx, dy, z)) for dx in (-0.34, 0.36) for dy in (-0.24, 0.20) for z in (0.0, 0.36 if WIDE else 0.27)]) if args.mode == "player" else None
 
 geometry = {
     "size": [W, H],
@@ -672,8 +1217,17 @@ if args.mode == "beauty":
     angle, lift = arm_pose(int(args.frames))
     tonearm(angle, lift)
     shoot(os.path.join(args.out, f"{args.layout}-beauty.png"))
-elif args.mode in ("dark", "light"):
+elif args.mode in ("dark", "light", "unlit"):
     shoot(os.path.join(args.out, f"{args.layout}-{args.mode}.png"))
+elif args.mode == "player":
+    # Everywhere any of them reaches, with its shadow and reflections, in one size of picture
+    crop(PLAYER_BOX)
+    if not args.places_only:
+        shoot(os.path.join(args.out, f"{args.layout}-{args.player}.png"))
+    with open(os.path.join(args.out, f"{args.layout}-{args.player}.json"), "w") as f:
+        json.dump({"box": PLAYER_BOX, "marks": {k: [project(p) for p in v] for k, v in marks.items()}, "cones": [[project(p) for p in c] for c in cones],
+                   # The same places in the room itself, for the hand to reach
+                   "spots": spots, "faces": {k: [list(p) for p in v] for k, v in marks.items()}, "turn": players_turn, "scale": players_scale}, f)
 elif args.mode == "bare":
     crop(bare_box)
     shoot(os.path.join(args.out, f"{args.layout}-bare.png"))

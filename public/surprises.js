@@ -5,6 +5,7 @@ import { ease } from "./stage.js";
 import { glow } from "./paint.js";
 import { shuffleBag } from "./shuffle-bag.js";
 import { drawCat } from "./cat.js";
+import { EVENTS, createEvents } from "./events.js";
 
 const between = (a, b) => a + Math.random() * (b - a);
 const either = (a, b) => (Math.random() < 0.5 ? a : b);
@@ -16,7 +17,8 @@ const swell = (t, edge = 0.2) => smooth(0, edge, t) * (1 - smooth(1 - edge, 1, t
 // its own. So glowing things are drawn as bright, see-through paint.
 const glowing = { transparent: true, depthWrite: false, toneMapped: false };
 
-export function createSurprises({ stage, room, shadows }) {
+/** far: a canvas between the photograph and the live layer, for things out in the view. */
+export function createSurprises({ stage, room, shadows, far = null }) {
   const { tween, act } = stage;
   const spark = glow([255, 255, 255]);
   const lampAt = () => stage.toStage(stage.space.lamp);
@@ -34,27 +36,67 @@ export function createSurprises({ stage, room, shadows }) {
   /* ---------- Shadows on the wall, drawn flat and blurred ---------- */
 
   const x = shadows.getContext("2d");
-  let onScreen = null;
-  function clipToWall() {
-    const { toScreen, geometry } = onScreen;
-    const w = (shadows.width = Math.round(shadows.clientWidth / 2)), h = (shadows.height = Math.round(shadows.clientHeight / 2));
-    x.scale(w / shadows.clientWidth, h / shadows.clientHeight);
-    const [[, horizon], sleeve, lamp] = [onScreen.horizon, geometry.sleeve.map(toScreen), toScreen(onScreen.lamp)];
-    const unit = toScreen([1, 0])[0] - toScreen([0, 0])[0]; // the photograph's width on screen
+  let onScreen = null, here = { id: "home" };
+  /** The other players stand taller than the turntable. Their outlines, on screen: [x, y, z, width, depth, height] each. */
+  const BODIES = {
+    dial: { at: [0.015, 0.02], boxes: [[0, 0, 0.01, 0.39, 0.135, 0.205], [0, 0, 0.21, 0.26, 0.02, 0.035]] },
+    screen: { at: [0.02, -0.01], boxes: [[0, 0.147, 0.014, 0.345, 0.07, 0.218]] },
+    tuner: { at: [0.03, 0.02], boxes: [[-0.208, -0.015, 0, 0.128, 0.15, 0.236], [0.208, -0.015, 0, 0.128, 0.15, 0.236], [0, 0.008, 0, 0.268, 0.2, 0.216]] }
+  };
+  function playerOutlines() {
+    const { marks, geometry, layout } = onScreen, body = marks && Object.entries(BODIES).find(([name]) => marks.marks?.[name])?.[1];
+    if (!body) return [];
+    const [px, py] = geometry.space.plinth, { turn = 0, scale = 1 } = marks, c = Math.cos(turn), s = Math.sin(turn), dx = body === BODIES.tuner && layout === "tall" ? 0 : body.at[0], corner = new THREE.Vector3();
+    return body.boxes.map(([bx, by, bz, w, d, h]) => {
+      const points = [];
+      for (const i of [-0.5, 0.5]) for (const j of [-0.5, 0.5]) for (const k of [0, 1]) {
+        const lx = bx + i * w, ly = by + j * d;
+        corner.copy(stage.toStage([px + dx + (lx * c - ly * s) * scale, py + body.at[1] + (lx * s + ly * c) * scale, (bz + k * h) * scale])).project(stage.camera);
+        points.push([(corner.x * 0.5 + 0.5) * shadows.clientWidth, (0.5 - corner.y * 0.5) * shadows.clientHeight]);
+      }
+      return hull(points);
+    });
+  }
+  function hull(points) {
+    const sorted = points.sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (all) => {
+      const line = [];
+      for (const p of all) {
+        while (line.length > 1 && (line.at(-1)[0] - line.at(-2)[0]) * (p[1] - line.at(-2)[1]) <= (line.at(-1)[1] - line.at(-2)[1]) * (p[0] - line.at(-2)[0])) line.pop();
+        line.push(p);
+      }
+      return line.slice(0, -1);
+    };
+    return [...half(sorted), ...half([...sorted].reverse())];
+  }
+  /** Wipes a canvas, and keeps what's drawn next on the wall, or in the view, behind everything on the table. */
+  function clip(canvas, scale = 1) {
+    const x = canvas.getContext("2d"), { toScreen, geometry, layout } = onScreen, width = canvas.clientWidth, height = canvas.clientHeight;
+    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    x.restore();
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.clearRect(0, 0, w, h);
+    x.save();
+    x.scale(w / width, h / height);
+    const [left, top] = toScreen([0, 0]), [right, bottom] = toScreen([1, 1]), unit = right - left, tall = bottom - top; // the photograph's size on screen
+    const horizon = onScreen.horizon[1] - (here.sill?.[layout] || 0) * tall, lamp = toScreen(onScreen.lamp), sleeve = geometry.sleeve.map(toScreen);
     x.beginPath();
-    x.rect(0, 0, shadows.clientWidth, horizon);
-    x.moveTo(...sleeve[0]);
-    for (const p of sleeve.slice(1)) x.lineTo(...p);
-    x.closePath();
-    const r = unit * (onScreen.layout === "tall" ? 0.082 : 0.046);
-    x.rect(lamp[0] - r, lamp[1] - r * 1.45, r * 2, r * 9);
-    x.clip("evenodd");
-    return { horizon, unit, width: shadows.clientWidth, height: shadows.clientHeight };
+    x.rect(0, 0, width, horizon);
+    x.clip();
+    const without = (draw) => { x.beginPath(); x.rect(0, 0, width, height); draw(); x.clip("evenodd"); };
+    const shape = (points) => () => { x.moveTo(...points[0]); for (const p of points.slice(1)) x.lineTo(...p); x.closePath(); };
+    without(shape(sleeve));
+    const r = unit * (layout === "tall" ? 0.082 : 0.046);
+    if (canvas === far) without(() => { x.moveTo(lamp[0] + tall * 0.115, lamp[1]); x.ellipse(lamp[0], lamp[1], tall * 0.115, tall * 0.16, 0, 0, 7); });
+    else without(() => x.rect(lamp[0] - r, lamp[1] - r * 1.45, r * 2, r * 9));
+    for (const outline of playerOutlines()) without(shape(outline));
+    return { horizon, unit, width, height, top, layout, place: here.id, at: (f) => left + f * unit };
   }
   async function shadowPlay(seconds, draw) {
+    const started = here.id;
     await tween(seconds, (t) => {
-      const wall = clipToWall();
-      draw(t, wall);
+      const wall = clip(shadows, 0.5);
+      if (here.id === started) draw(t, wall);
     }, ease.linear);
     shadows.width = shadows.width; // wipes it
   }
@@ -331,12 +373,24 @@ export function createSurprises({ stage, room, shadows }) {
     }
   };
 
-  const next = shuffleBag(Object.keys(events));
+  Object.assign(events, createEvents({ stage, room, far, shadows, kit: { between, either, smooth, swell, ease, sides, middle, lampAt, clip, shadowPlay, glow, spark, place: () => here.id } }));
+
+  // These need a plain wall to fall on.
+  const INDOORS = ["passingCar", "mirrorBall", "catShadow", "branches"];
+  const bags = {};
+  /** Everything that could happen in this place. */
+  const possible = (id) => Object.keys(events).filter((name) => (EVENTS[name]
+    ? (!EVENTS[name].places || EVENTS[name].places.includes(id)) && (far || EVENTS[name].kind !== "far")
+    : id === "home" || !INDOORS.includes(name)));
+  let next = (bags.home = shuffleBag(possible("home")));
   let timer, on = false, busy = false;
   async function play(name = next()) {
     if (busy || !onScreen) return;
     busy = true;
-    try { await events[name](); } catch (error) { console.error(error); } finally { busy = false; }
+    try { await events[name](); } catch (error) { console.error(error); } finally {
+      if (far) far.width = far.width; // wipes it
+      busy = false;
+    }
   }
   function plan(least = 8, most = 20) {
     clearTimeout(timer);
@@ -347,7 +401,8 @@ export function createSurprises({ stage, room, shadows }) {
     }, between(least, most) * 1000);
   }
   return {
-    names: Object.keys(events), play,
+    names: Object.keys(events), play, possible,
+    setPlace(place) { here = place; next = bags[place.id] ||= shuffleBag(possible(place.id)); },
     setView(view) { onScreen = view; },
     start() { if (!on) { on = true; plan(4, 8); } },
     stop() { on = false; clearTimeout(timer); }

@@ -123,9 +123,11 @@ export function createSpotify({ clientId, redirectUri, fetch, storage, now = Dat
     }
     if (response.status === 204) return null;
     // Player commands can answer 200 with a body that is not JSON.
-    const data = parseJson(await response.text());
+    const text = await response.text(), data = parseJson(text) || (response.ok ? null : { error: { message: text } });
     if (!response.ok) {
-      throw new SpotifyError(response.status, data?.error?.reason || "", Number(response.headers.get("Retry-After")) || 0);
+      // Signing in works for everyone; it's here that Spotify turns away anyone not on the app's list.
+      const unlisted = response.status === 403 && !data?.error?.reason && /registered/i.test(data?.error?.message || String(data?.error || ""));
+      throw new SpotifyError(response.status, unlisted ? "NOT_LISTED" : data?.error?.reason || "", Number(response.headers.get("Retry-After")) || 0);
     }
     return data;
   }

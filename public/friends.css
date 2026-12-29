@@ -1,0 +1,24 @@
+/* Friends, and an account for those who want one. Loaded after styles.css. */
+.friends h3 { margin: 24px 0 4px; font-size: 14px; font-weight: 600; color: #d3bb99; }
+.friends ul { margin: 0; padding: 0; list-style: none; }
+.friends li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 56px; padding: 6px 0; }
+.friends .face { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--ink); font-size: 14px; font-weight: 600; }
+.friends .face.online::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border: 2px solid #21120a; border-radius: 50%; background: #8fd18a; }
+.friends .words { flex: 1 1 90px; min-width: 0; }
+.friends .title, .friends .by { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friends .title { color: var(--cream); font-weight: 500; }
+.friends .by { color: #b9a080; font-size: 13.5px; }
+.friends .cross { width: 36px; font-size: 22px; line-height: 1; text-decoration: none; }
+.friends form { margin-top: 20px; }
+.friends label:not(.switch) { display: block; margin: 0 0 7px; color: #d3bb99; font-size: 14px; font-weight: 500; }
+.friends input:not([type="checkbox"]) { width: 100%; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid rgb(243 226 199 / .26); border-radius: 0; background: rgb(0 0 0 / .24); color: var(--cream); font: inherit; font-size: 16px; }
+.friends input::placeholder { color: #9d8566; }
+.friends input:not([type="checkbox"]):focus { outline: none; border-color: var(--accent); }
+.friends .invite { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 10px; }
+.friends .invite strong { font-weight: 500; user-select: all; }
+.friends details { margin-top: 18px; }
+.friends summary { min-height: 36px; color: #d3bb99; font-size: 14px; cursor: pointer; }
+.friends .account { margin-top: 28px; padding-top: 4px; border-top: 1px solid rgb(243 226 199 / .14); }
+.friends .account form label:not(:first-child) { margin-top: 14px; }
+.friends .account .wide { width: 100%; margin-top: 18px; }
+.friends .account-links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; }

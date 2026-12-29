@@ -21,7 +21,7 @@ test("formatTime pads seconds", () => {
 
 test("toView reads title, artists, artwork and year", () => {
   assert.deepEqual(toView(data), {
-    id: "abc", uri: "", title: "Blue in Green", artist: "Miles Davis, Bill Evans", mainArtist: "Miles Davis", album: "Kind of Blue",
+    id: "abc", uri: "", linked: "", title: "Blue in Green", artist: "Miles Davis, Bill Evans", mainArtist: "Miles Davis", album: "Kind of Blue",
     year: "1959", artwork: "big.jpg", durationMs: 200000, progressMs: 30000, isPlaying: true
   });
 });
@@ -83,4 +83,13 @@ test("the player in the page gives the same view as the Web API, with the larges
   assert.ok(view.isPlaying && view.here && view.shuffle);
   assert.equal(view.repeat, 2);
   assert.equal(viewFromPlayer(null), null);
+});
+
+test("a held song waits at its start", () => {
+  assert.equal(estimateProgress({ isPlaying: true, held: true, progressMs: 0, durationMs: 9000 }, 0, 5000), 0);
+});
+
+test("being turned away by Spotify is told apart from other refusals", () => {
+  assert.match(errorMessage({ status: 403, reason: "NOT_LISTED" }), /Settings/);
+  assert.doesNotMatch(errorMessage({ status: 403, reason: "" }), /Settings/);
 });

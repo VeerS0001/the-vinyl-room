@@ -41,6 +41,6 @@ holds login and API calls, `app.js` touches the DOM and polls.
 - [ ] Verify at desktop and 375px width
 
 ### Task 3: README, server, run
-**Files:** Modify `README.md`, `server.js`; create `.env`, `.claude/launch.json`.
+**Files:** Modify `README.md`, `server.js`; create `.env`.
 - [ ] Remove lyrics text, bind to 127.0.0.1, document tests
 - [ ] Start the server and check in the browser with mocked Spotify responses

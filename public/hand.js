@@ -4,24 +4,39 @@
 //
 // Local space: fingers point to -z, back of the hand faces +y, forearm runs to +z.
 import * as THREE from "three";
-import { knit } from "./paint.js";
+import { dressSkin } from "./skin.js";
+import { cloth } from "./paint.js";
 
 // name, parent, start, end, radius at start, radius at end
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const FINGERS = {
-  index: { at: V(-0.3, 0.02, -0.02), dir: -0.09, len: [0.42, 0.27, 0.2], r: [0.108, 0.096, 0.086, 0.07] },
-  middle: { at: V(-0.09, 0.05, -0.07), dir: -0.02, len: [0.47, 0.31, 0.21], r: [0.112, 0.099, 0.088, 0.072] },
-  ring: { at: V(0.12, 0.03, -0.03), dir: 0.05, len: [0.43, 0.29, 0.2], r: [0.106, 0.094, 0.083, 0.068] },
-  pinky: { at: V(0.31, -0.02, 0.08), dir: 0.14, len: [0.34, 0.2, 0.17], r: [0.092, 0.08, 0.071, 0.058] },
+  index: { at: V(-0.3, 0.02, -0.02), dir: -0.09, len: [0.45, 0.28, 0.21], r: [0.102, 0.087, 0.078, 0.064] },
+  middle: { at: V(-0.09, 0.05, -0.07), dir: -0.02, len: [0.5, 0.33, 0.22], r: [0.105, 0.09, 0.08, 0.066] },
+  ring: { at: V(0.12, 0.03, -0.03), dir: 0.05, len: [0.46, 0.31, 0.21], r: [0.1, 0.085, 0.076, 0.062] },
+  pinky: { at: V(0.31, -0.02, 0.08), dir: 0.14, len: [0.36, 0.21, 0.18], r: [0.087, 0.073, 0.065, 0.053] },
 };
 const THUMB = { points: [V(-0.24, -0.08, 0.74), V(-0.5, -0.13, 0.38), V(-0.62, -0.15, 0.08), V(-0.66, -0.15, -0.15)], r: [0.17, 0.132, 0.108, 0.08] };
 
+const VEINS = [
+  [V(0.03, 0.135, 0.66), V(0.13, 0.142, 0.42)], [V(0.13, 0.142, 0.42), V(0.215, 0.118, 0.2)], [V(0.13, 0.142, 0.42), V(0.03, 0.152, 0.2)],
+  [V(0.03, 0.135, 0.66), V(-0.1, 0.142, 0.46)], [V(-0.1, 0.142, 0.46), V(-0.195, 0.132, 0.2)], [V(0.03, 0.135, 0.66), V(0.06, 0.135, 0.95)],
+];
+
+/** What lies just under the skin: each a tapering rod, given as [from, to, radius, radius]. */
 function skeleton() {
-  const bones = [{ name: "palm", parent: -1, head: V(0, 0, 0.9), caps: [] }];
-  const palm = bones[0].caps;
-  for (const f of Object.values(FINGERS)) palm.push([V(f.at.x * 0.62, -0.02, 0.86), f.at, 0.17, f.r[0] * 1.22]);
-  palm.push([V(0.02, -0.02, 0.85), V(0.03, 0, 1.7), 0.205, 0.23]);
-  palm.push([V(0.22, -0.09, 0.7), V(0.28, -0.07, 0.3), 0.14, 0.11]);
+  const bones = [{ name: "palm", parent: -1, head: V(0, 0, 0.9), caps: [], relief: [] }];
+  const { caps: palm, relief } = bones[0];
+  for (const f of Object.values(FINGERS)) palm.push([V(f.at.x * 0.6, -0.035, 0.84), f.at, 0.145, f.r[0] * 1.12]);
+  // The wrist is wider than it is deep
+  palm.push([V(-0.075, -0.02, 0.82), V(-0.075, -0.01, 1.8), 0.15, 0.17], [V(0.085, -0.02, 0.82), V(0.095, -0.01, 1.8), 0.145, 0.17]);
+  palm.push([V(-0.3, -0.13, 0.62), V(-0.3, -0.11, 0.34), 0.135, 0.09]); // the ball of the thumb
+  palm.push([V(0.23, -0.115, 0.74), V(0.3, -0.09, 0.3), 0.125, 0.1]); // the heel of the hand
+  for (const f of Object.values(FINGERS)) {
+    relief.push([V(f.at.x, f.at.y + f.r[0] * 0.5, f.at.z + 0.025), V(f.at.x, f.at.y + f.r[0] * 0.42, f.at.z + 0.055), f.r[0] * 0.66, f.r[0] * 0.5, 0.075]); // knuckle
+    relief.push([V(f.at.x * 0.97, f.at.y + f.r[0] * 0.98, f.at.z + 0.09), V(f.at.x * 0.45, 0.098, 0.74), 0.021, 0.013, 0.05]); // tendon
+  }
+  relief.push([V(0.2, 0.075, 1.04), V(0.2, 0.07, 1.1), 0.075, 0.06, 0.09]); // the bone at the wrist
+  for (const [from, to] of VEINS) relief.push([from, to, 0.0085, 0.007, 0.035]);
 
   const chain = (name, pts, r) => {
     let parent = 0;
@@ -36,6 +51,13 @@ function skeleton() {
     chain(name, pts, f.r);
   }
   chain("thumb", THUMB.points, THUMB.r);
+  for (const bone of bones.slice(1)) {
+    const [[from, to, r0, r1]] = bone.caps, end = bone.name.endsWith("2"), along = to.clone().sub(from);
+    const lerp = (t) => from.clone().addScaledVector(along, t);
+    bone.caps = [[from, lerp(0.5), r0, (r0 + r1) * 0.468], [lerp(0.5), to, (r0 + r1) * 0.468, r1]]; // slimmer between the joints
+    if (end) bone.caps.push([lerp(0.62).add(V(0, -r1 * 0.34, 0)), lerp(0.94).add(V(0, -r1 * 0.2, 0)), r1 * 0.86, r1 * 0.74]); // the pad of the fingertip
+    if (!bone.name.endsWith("0")) bone.caps.push([from.clone().add(V(0, r0 * 0.14, 0)), lerp(0.06).add(V(0, r0 * 0.12, 0)), r0 * 0.94, r0 * 0.9]); // the joint
+  }
   return bones;
 }
 
@@ -52,17 +74,18 @@ const melt = (a, b, k) => {
 
 /** Distance to the skin. Fingers melt into the palm but never into each other. */
 function field(bones) {
-  const palm = bones[0].caps;
+  const { caps: palm, relief } = bones[0];
   const chains = [];
-  for (const b of bones.slice(1)) (b.parent === 0 ? chains[chains.push([]) - 1] : chains.at(-1)).push(b.caps[0]);
+  for (const b of bones.slice(1)) (b.parent === 0 ? chains[chains.push([]) - 1] : chains.at(-1)).push(...b.caps);
   return (p) => {
     let body = Infinity;
     for (const c of palm) body = melt(body, capsule(p, c), 0.13);
+    if (body < 0.2) for (const c of relief) body = melt(body, capsule(p, c), c[4]);
     let out = body;
     chains.forEach((caps, i) => {
       let d = Infinity;
-      for (const c of caps) d = melt(d, capsule(p, c), 0.03);
-      out = Math.min(out, melt(body, d, i === 4 ? 0.2 : 0.1));
+      for (const c of caps) d = melt(d, capsule(p, c), 0.04);
+      out = Math.min(out, melt(body, d, i === 4 ? 0.2 : 0.085));
     });
     return out;
   };
@@ -111,7 +134,7 @@ function polygonize(sdf, min, max, step) {
 export function createHand() {
   const rig = skeleton();
   const sdf = field(rig);
-  const { pos, idx } = polygonize(sdf, V(-0.95, -0.42, -1.2), V(0.62, 0.36, 1.5), 0.03);
+  const { pos, idx } = polygonize(sdf, V(-0.85, -0.36, -1.24), V(0.54, 0.28, 1.34), 0.022);
 
   const count = pos.length / 3;
   const normals = new Float32Array(pos.length);
@@ -119,7 +142,7 @@ export function createHand() {
   const skinIndex = new Uint16Array(count * 4);
   const skinWeight = new Float32Array(count * 4);
   const p = new THREE.Vector3(), q = new THREE.Vector3(), normal = new THREE.Vector3();
-  const base = new THREE.Color("#94603f"), warm = new THREE.Color("#8f4b35"), tone = new THREE.Color();
+  const base = new THREE.Color("#a57557"), warm = new THREE.Color("#a05c49"), pale = new THREE.Color("#b98363"), blue = new THREE.Color("#7f6a5a"), tone = new THREE.Color();
   const joints = rig.slice(1).filter((b) => /[12]$/.test(b.name)).map((b) => b.head);
   const tips = rig.filter((b) => b.name.endsWith("2")).map((b) => b.tail);
 
@@ -136,7 +159,9 @@ export function createHand() {
     let red = Math.max(0, -normal.y) * 0.35;
     for (const j of joints) red += 0.3 * Math.exp(-(p.distanceToSquared(j)) / 0.012);
     for (const t of tips) red += 0.4 * Math.exp(-(p.distanceToSquared(t)) / 0.02);
-    tone.copy(base).lerp(warm, Math.min(0.85, red)).toArray(colors, i * 3);
+    const vein = Math.min(...VEINS.map(([from, to]) => capsule(p, [from, to, 0, 0])));
+    tone.copy(base).lerp(pale, Math.max(0, -normal.y) * 0.7).lerp(warm, Math.min(0.75, red))
+      .lerp(blue, normal.y > 0.3 ? 0.34 * Math.exp(-((vein / 0.026) ** 2)) : 0).toArray(colors, i * 3);
 
     const near = rig
       .map((b, k) => [k, Math.min(...b.caps.map((c) => capsule(p, c)))])
@@ -167,8 +192,9 @@ export function createHand() {
     }
   });
 
-  const skin = new THREE.SkinnedMesh(geo, new THREE.MeshPhysicalMaterial({
-    vertexColors: true, roughness: 0.56, sheen: 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color("#ff8a50"),
+  const skin = new THREE.SkinnedMesh(geo, dressSkin({
+    joints: rig.filter((b) => /[12]$/.test(b.name)).map((b) => ({ at: b.head, along: b.tail.clone().sub(b.head).normalize(), r: b.caps[0][2] })),
+    nails: rig.filter((b) => b.name.endsWith("2")).map((b) => ({ tip: b.tail, along: b.tail.clone().sub(b.head).normalize(), r: b.caps[1][3], thumb: b.name === "thumb2" })),
   }));
   skin.add(bones[0]);
   skin.updateMatrixWorld(true);
@@ -178,26 +204,27 @@ export function createHand() {
 
   const bone = Object.fromEntries(bones.map((b) => [b.name, b]));
 
-  // Fingernails sit on the last joint of each finger.
-  const nailMat = new THREE.MeshPhysicalMaterial({ color: "#b97b5e", roughness: 0.3, clearcoat: 0.5 });
-  for (const [name, f] of Object.entries(FINGERS)) {
-    const nail = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), nailMat);
-    nail.scale.set(f.r[3] * 0.74, 0.022, f.r[3] * 1.05);
-    nail.position.set(Math.sin(f.dir) * f.len[2] * 0.72, f.r[3] * 0.97, -Math.cos(f.dir) * f.len[2] * 0.8);
-    nail.rotation.set(-0.1, -f.dir, 0);
-    bone[name + 2].add(nail);
+  // A soft sleeve, pushed up a little so the cloth gathers above the wrist.
+  const weave = cloth();
+  weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
+  weave.repeat.set(10, 60);
+  const wool = new THREE.MeshPhysicalMaterial({ color: "#4a2a22", roughness: 0.95, bumpMap: weave, bumpScale: 1.1, sheen: 0.6, sheenRoughness: 0.6, sheenColor: new THREE.Color("#8a5a48"), side: THREE.DoubleSide });
+  const profile = [[0.214, 1.13], [0.232, 1.115], [0.246, 1.13], [0.25, 1.2], [0.243, 1.3], [0.252, 1.34]];
+  for (let z = 1.38; z < 17; z += z < 3.4 ? 0.035 : 0.4) profile.push([0.262 + Math.min(0.2, (z - 1.3) * 0.075) + Math.max(0, z - 3.4) * 0.02, z]);
+  const tube = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), 72);
+  const cuff = tube.attributes.position, spot = new THREE.Vector3();
+  for (let i = 0; i < cuff.count; i++) {
+    spot.fromBufferAttribute(cuff, i);
+    const turn = Math.atan2(spot.z, spot.x), z = spot.y, gather = THREE.MathUtils.smoothstep(z, 1.33, 1.55) * (1 - 0.72 * THREE.MathUtils.smoothstep(z, 1.7, 3.1));
+    // Folds run around the arm, slanting and fading as they go
+    const fold = Math.sin(z * 17 + Math.sin(turn * 2 + 0.7) * 1.5 + Math.sin(turn + z * 2.1) * 1.2) * 0.6 + Math.sin(z * 9.3 - Math.sin(turn * 3 + 2) * 1.1 + 1) * 0.4;
+    const swell = 1 + gather * fold * 0.085 + Math.sin(turn * 3 + z * 1.3) * 0.012;
+    cuff.setXYZ(i, spot.x * swell, z, spot.z * swell);
   }
-
-  const wool = new THREE.MeshStandardMaterial({ color: "#5c281a", roughness: 1 });
-  const bump = knit();
-  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-  bump.repeat.set(3, 9);
-  wool.bumpMap = bump; wool.bumpScale = 3;
-  const profile = [[0.255, 1.14], [0.29, 1.15], [0.3, 1.21], [0.292, 1.44], [0.3, 1.49], [0.365, 1.6], [0.385, 1.75], [0.37, 1.95], [0.41, 2.2], [0.415, 2.6], [0.47, 3.4], [0.56, 5.2], [0.66, 8]];
-  const sleeve = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), 40), wool);
+  tube.computeVertexNormals();
+  const sleeve = new THREE.Mesh(tube, wool);
   sleeve.rotation.x = Math.PI / 2;
-  sleeve.scale.z = 0.86;
-  wool.side = THREE.DoubleSide;
+  sleeve.scale.set(1.02, 1, 0.84);
   sleeve.castShadow = sleeve.receiveShadow = true;
 
   const group = new THREE.Group();
@@ -217,5 +244,40 @@ export function createHand() {
     bone.thumb2.rotation.set(bend(-0.1, 0.06), bend(-0.12, 0.09), 0);
   };
   setGrip(0);
-  return { group, setGrip, bone, sleeve };
+
+  // Other things a hand does. Each finger's three joints, then the thumb's, as [x, y, z] turns.
+  const poses = {
+    open: { index: open.index, middle: open.middle, ring: open.ring, pinky: open.pinky, thumb: [[-0.05, -0.12, 0.05], [-0.12, -0.08, 0], [-0.1, -0.12, 0]] },
+    pinch: { index: shut.index, middle: shut.middle, ring: shut.ring, pinky: shut.pinky, thumb: [[-0.32, -0.54, 0.14], [-0.05, 0.13, 0], [0.06, 0.09, 0]] },
+    // One finger out, to press something
+    point: { index: [0.1, 0.16, 0.12], middle: [0.62, 0.98, 0.6], ring: [0.76, 1.06, 0.64], pinky: [0.8, 1.02, 0.62], thumb: [[-0.24, -0.4, 0.1], [-0.16, -0.24, 0], [-0.24, -0.3, 0]] },
+    // The same finger, bent down onto something flat
+    tap: { index: [0.44, 0.42, 0.24], middle: [0.5, 0.72, 0.42], ring: [0.62, 0.86, 0.5], pinky: [0.68, 0.86, 0.5], thumb: [[-0.2, -0.32, 0.1], [-0.12, -0.18, 0], [-0.18, -0.22, 0]] },
+    // Fingers gathered round a knob
+    knob: { index: [0.36, 0.46, 0.3], middle: [0.38, 0.46, 0.28], ring: [0.5, 0.56, 0.34], pinky: [0.62, 0.62, 0.4], thumb: [[-0.36, -0.5, 0.14], [-0.02, -0.02, 0], [0.02, -0.1, 0]] },
+    // A small thing between finger and thumb, the others folded away
+    hold: { index: [0.34, 0.5, 0.26], middle: [0.5, 0.66, 0.4], ring: [0.64, 0.8, 0.5], pinky: [0.7, 0.84, 0.52], thumb: [[-0.4, -0.52, 0.14], [-0.06, 0.02, 0], [0.04, 0, 0]] }
+  };
+  let shape = poses.open;
+  const setPose = (name) => { shape = typeof name === "string" ? poses[name] : name; bend(shape); };
+  function bend(to) {
+    for (const name of Object.keys(FINGERS)) for (let i = 0; i < 3; i++) bone[name + i].rotation.x = -to[name][i];
+    to.thumb.forEach((turn, i) => bone[`thumb${i}`].rotation.set(...turn));
+  }
+  /** Partway from one pose to another. */
+  const blendPose = (from, to, t) => {
+    const a = typeof from === "string" ? poses[from] : from, b = poses[to], mid = (p, q) => p + (q - p) * t;
+    const now = Object.fromEntries(Object.keys(FINGERS).map((name) => [name, a[name].map((v, i) => mid(v, b[name][i]))]));
+    now.thumb = a.thumb.map((turn, k) => turn.map((v, i) => mid(v, b.thumb[k][i])));
+    setPose(now);
+  };
+  const ends = Object.fromEntries(rig.filter((b) => b.name.endsWith("2")).map((b) => [b.name.slice(0, -1), b.tail.clone().sub(b.head)]));
+  /** Where the end of a finger is now, in the world. "pinch" is between the first finger and the thumb. */
+  const tip = (finger, out = new THREE.Vector3()) => {
+    group.updateMatrixWorld(true);
+    const end = (name, to) => bone[`${name}2`].localToWorld(to.copy(ends[name]));
+    if (finger !== "pinch") return end(finger, out);
+    return end("index", out).add(end("thumb", new THREE.Vector3())).multiplyScalar(0.5);
+  };
+  return { group, setGrip, setPose, blendPose, get shape() { return shape; }, tip, bone, sleeve };
 }

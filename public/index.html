@@ -8,8 +8,9 @@
   <title>The Vinyl Room</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:ital@0;1&family=Reenie+Beanie&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Libre+Caslon+Display&family=Libre+Caslon+Text:ital@0;1&family=Reenie+Beanie&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="friends.css" />
   <script type="importmap">
     { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
@@ -19,18 +20,50 @@
 </head>
 <body>
   <main class="room" id="stage">
+    <div class="scene" id="scene">
     <canvas id="room" role="img" aria-label="A turntable on a wooden table, beside an empty record sleeve"></canvas>
+    <section class="screen" id="screen" aria-label="On the screen" hidden>
+      <canvas width="320" height="180" aria-hidden="true"></canvas>
+      <img class="art" alt="" crossorigin="anonymous">
+      <p class="caption" aria-hidden="true"><b></b><span></span></p>
+      <div class="screen-links">
+        <a class="page" target="_blank" rel="noopener" hidden>Spotify</a>
+        <a class="watch" target="_blank" rel="noopener" hidden>Watch the video</a>
+      </div>
+    </section>
+    <canvas id="far" aria-hidden="true"></canvas>
     <canvas id="shadows" aria-hidden="true"></canvas>
     <canvas id="live" aria-hidden="true"></canvas>
+    <button class="lamp-switch" id="lamp-switch" type="button" aria-label="The lamp" title="Lamp" aria-pressed="true"></button>
     <img class="flat-cover" id="flat-cover" alt="" hidden>
+    </div>
 
     <header class="topbar">
       <a class="wordmark" href="./">The Vinyl Room</a>
       <div class="top-actions">
+        <button class="role" id="role" type="button" hidden></button>
+        <button class="text-button primary" id="get-in" hidden>Get in</button>
         <button class="text-button" id="play-here" hidden>Play here</button>
-        <button class="text-button" id="spotify-connect">Connect Spotify</button>
+        <button class="text-button" id="spotify-connect" aria-label="Connect Spotify">Connect<span class="long">&nbsp;Spotify</span></button>
         <button class="icon-button" id="crate-toggle" aria-label="Choose a record" title="Choose a record">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16l-1.200 9.500H5.200zM6.500 7h11M8.500 4h7"/></svg>
+        </button>
+        <button class="icon-button" id="together-toggle" aria-label="Listen together" title="Listen together">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.500" r="3.200"/><path d="M3 19c.4-3.600 2.800-5.500 6-5.500s5.600 1.900 6 5.500M15.500 5.600a3.200 3.200 0 0 1 0 5.800M17.500 14c2.100.6 3.300 2.300 3.500 5"/></svg>
+          <span id="together-count"></span>
+        </button>
+        <button class="icon-button" id="friends-toggle" aria-label="Friends and account" title="Friends and account">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.500" r="3.700"/><path d="M4.800 20c.5-4.200 3.300-6.300 7.200-6.300s6.700 2.100 7.200 6.300"/></svg>
+          <span id="friends-count"></span>
+        </button>
+        <button class="icon-button" id="places-toggle" aria-label="Places and lights" title="Places and lights">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 5.500h17v13h-17zM4 16l4.500-4.500 3.500 3.500 3-2.500 5 4"/><circle cx="15.800" cy="9.200" r="1.500"/></svg>
+        </button>
+        <button class="icon-button" id="ears-toggle" aria-label="Earphones" title="Earphones" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 15.500V13a7.500 7.500 0 0 1 15 0v2.500"/><path d="M4.500 14.500h1.800a1.200 1.200 0 0 1 1.200 1.200v3.100a1.200 1.200 0 0 1-1.200 1.200H5.700a1.200 1.200 0 0 1-1.200-1.200zM19.500 14.500h-1.800a1.200 1.200 0 0 0-1.200 1.200v3.100a1.200 1.200 0 0 0 1.200 1.200h.6a1.200 1.200 0 0 0 1.200-1.200z"/></svg>
+        </button>
+        <button class="icon-button" id="immerse" aria-label="Fill the screen" title="Fill the screen" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4.500h4.500M15.500 4.500H20V9M20 15v4.500h-4.500M8.500 19.500H4V15"/></svg>
         </button>
         <button class="icon-button" id="lyrics-toggle" aria-label="Lyrics" title="Lyrics" aria-pressed="true">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h10M5 17h6"/><path class="off" d="M4 20L20 4"/></svg>
@@ -46,10 +79,14 @@
         <h1 id="track-title">Put a record on</h1>
         <p id="track-artist">Connect Spotify, or press play to look around.</p>
       </div>
+      <a class="watch-link" id="watch-link" target="_blank" rel="noopener" hidden>Watch the video</a>
     </section>
 
     <div class="lyrics" id="lyrics" hidden><ol id="lyric-lines"></ol></div>
 
+    <div class="ears-badge" id="ears-badge" role="status"></div>
+    <div class="bubbles" id="bubbles" aria-hidden="true"></div>
+    <canvas id="graph" aria-hidden="true"></canvas>
     <section class="transport" aria-label="Playback">
       <div class="buttons">
         <button class="icon-button minor" id="shuffle" aria-label="Shuffle" aria-pressed="false" disabled>
@@ -82,17 +119,40 @@
   </main>
 
   <aside class="drawer" id="settings-drawer" aria-label="Settings and about" inert>
-    <button class="icon-button drawer-close" aria-label="Close">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    </button>
-    <h2>Spotify</h2>
+    <div class="drawer-top">
+      <h2>Spotify</h2>
+      <button class="icon-button drawer-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
     <p id="spotify-status">Not connected</p>
     <button class="text-button primary" id="spotify-connect-drawer">Connect Spotify</button>
     <button class="text-button primary" id="spotify-disconnect" hidden>Disconnect</button>
+    <div id="locked-help" hidden>
+      <p>Spotify only lets in people on this site's guest list: its owner, and up to five others. Either of these gets you in:</p>
+      <p><strong>Ask Veer to add you.</strong> Send Veer the name and email of your Spotify account. They go in the Spotify Developer Dashboard, under this app's User Management tab. This page lets you in by itself once that's done.</p>
+      <p><strong>Or use your own Spotify app,</strong> just below. It's free with Premium, and you won't need to be on the list.</p>
+    </div>
+    <details class="own-app" id="own-app-details">
+      <summary>Use your own Spotify app</summary>
+      <ol>
+        <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify Developer Dashboard</a> and create an app. Tick Web API and Web Playback SDK.</li>
+        <li>Give it this Redirect URI, exactly: <code id="own-app-address"></code></li>
+        <li>Copy its Client ID and paste it here. Never share the client secret.</li>
+      </ol>
+      <form id="own-app-form">
+        <label for="own-app">Client ID</label>
+        <div class="field-row"><input id="own-app" type="text" autocomplete="off" spellcheck="false" maxlength="40"><button class="text-button">Use it</button></div>
+        <p class="problem" id="own-app-problem" role="alert"></p>
+      </form>
+      <button class="quiet" id="own-app-reset" type="button" hidden>Go back to the site's own app</button>
+    </details>
     <p>Music plays right here in the page. That needs Spotify Premium. You sign in on Spotify's own page, so this site never sees your password.</p>
     <p id="setup-note">This copy of the room has no Spotify Client ID yet. The README has the steps.</p>
 
     <h2>The room</h2>
+    <label class="switch"><input type="checkbox" id="lyrics-switch" checked> <span>Show the lyrics</span></label>
+    <label class="switch"><input type="checkbox" id="screen-on" checked> <span>Screen behind the turntable</span></label>
     <label class="switch"><input type="checkbox" id="surprises-toggle" checked> <span>Let things happen now and then</span></label>
 
     <h2>About</h2>
@@ -113,6 +173,57 @@
     <form role="search"><input type="search" id="crate-search" placeholder="Songs, albums, playlists" aria-label="Search Spotify" autocomplete="off" enterkeyhint="search"></form>
     <div class="tabs" id="crate-tabs" role="group" aria-label="Your music"></div>
     <div class="crate-scroll"><ul id="crate-list" aria-live="polite"></ul></div>
+  </aside>
+  <aside class="drawer" id="places-drawer" aria-label="Places and lights" inert>
+    <div class="drawer-top">
+      <h2>Places</h2>
+      <button class="icon-button drawer-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="places" id="places"></div>
+    <h2>Player</h2>
+    <div class="places players" id="players"></div>
+    <h2>Lights</h2>
+    <label class="switch"><input type="checkbox" id="lamp-on" checked> <span>Lamp</span></label>
+    <label class="switch"><input type="checkbox" id="dj-on"> <span>DJ light show</span></label>
+    <label class="switch"><input type="checkbox" id="lights-on" checked> <span>Lights that move with the rhythm</span></label>
+    <h2>Sound of the place</h2>
+    <label class="switch"><input type="checkbox" id="sounds-on" checked> <span>Background sounds</span></label>
+    <label class="level">Volume <input type="range" class="seek" id="sounds-volume" min="0" max="100" value="60"></label>
+    <p class="small">You'll hear the place, the machine and the hand between songs. They go quiet while a Spotify song plays, because Spotify doesn't allow other sound over its music.</p>
+    <h2>The view</h2>
+    <label class="switch"><input type="checkbox" id="weather-on" checked> <span>Weather and moving scenery</span></label>
+    <label class="switch"><input type="checkbox" id="rain-on"> <span>Rain</span></label>
+    <label class="switch"><input type="checkbox" id="ears-on"> <span>Earphones</span></label>
+    <button class="text-button" id="immerse-drawer" type="button">Fill the screen</button>
+    <h2>Rhythm</h2>
+    <label class="switch"><input type="checkbox" id="graph-on" checked> <span>Rhythm graph</span></label>
+    <div class="beat">
+      <button class="tap" id="tap" type="button">Tap</button>
+      <div><strong id="tempo"></strong><span>Tap along with the song to set the beat, or press B.</span></div>
+    </div>
+    <button class="text-button" id="ear" type="button" aria-pressed="false">Listen with the microphone</button>
+    <p class="small">Follows the real rhythm coming out of your speakers. The sound stays in this page and is never recorded.</p>
+  </aside>
+
+  <aside class="drawer together" id="together" aria-label="Listen together" inert>
+    <div class="drawer-top">
+      <h2>Listen together</h2>
+      <button class="icon-button drawer-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="party-body"></div>
+  </aside>
+  <aside class="drawer" id="friends-drawer" aria-label="Friends and account" inert>
+    <div class="drawer-top">
+      <h2>Friends</h2>
+      <button class="icon-button drawer-close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="friends-body"></div>
   </aside>
   <div class="backdrop" id="drawer-backdrop"></div>
   <div class="toast" id="toast" role="status"></div>

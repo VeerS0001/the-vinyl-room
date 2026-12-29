@@ -68,7 +68,9 @@ export function createWebPlayer({ spotify, volume, onState, onReady, onProblem }
     /** Carries on here with whatever was last playing, on any device. */
     takeOver: () => here((id) => spotify.api("/me/player", "PUT", { device_ids: [id], play: true })),
     playRecord: (uri, trackUri) => play({ context_uri: uri, ...(trackUri && { offset: { uri: trackUri } }) }),
-    playSongs: (uris) => play({ uris }),
+    playSongs: (uris, from = 0) => play({ uris, ...(from && { position_ms: Math.round(from) }) }),
+    pause: () => player?.pause(),
+    resume: () => player?.resume(),
     toggle: () => player.togglePlay(),
     next: () => player.nextTrack(),
     previous: () => player.previousTrack(),

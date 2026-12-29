@@ -4,9 +4,13 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createHand } from "./hand.js";
-import { grooves, sheen, label } from "./paint.js";
+import { grooves, sheen, label, pressed } from "./paint.js";
 
 export const ease = {
+  /** How an arm reaches: off quickly, then a longer, careful arrival. */
+  reach: (t) => { const u = t ** 0.78; return u * u * u * (u * (u * 6 - 15) + 10); },
+  /** And how it leaves: gathering speed, out of the picture before it slows. */
+  leave: (t) => t * t * (1.6 - 0.6 * t),
   linear: (t) => t,
   in: (t) => t * t * t,
   out: (t) => 1 - (1 - t) ** 3,
@@ -41,9 +45,11 @@ export function createStage(canvas) {
   above.shadow.mapSize.set(2048, 2048);
   above.shadow.radius = 9;
   above.shadow.bias = -0.0008;
-  above.shadow.normalBias = 0.03;
+  above.shadow.normalBias = 0.055;
   const lamp = new THREE.PointLight("#ff8a35", 46, 0, 2);
-  scene.add(daylight, above, above.target, lamp, new THREE.HemisphereLight("#a88a70", "#6b3217", 0.5));
+  scene.add(daylight, above, above.target, lamp);
+  const fill = new THREE.HemisphereLight("#a88a70", "#6b3217", 0.5);
+  scene.add(fill);
 
   /* ---------- Stand-ins for the photographed furniture: they only catch shadows ---------- */
 
@@ -61,13 +67,18 @@ export function createStage(canvas) {
   const table = standIn(new THREE.PlaneGeometry(34, 13.5).rotateX(-Math.PI / 2), -1);
   table.position.z = 2.45;
 
+  // What stands there instead of the turntable, roughly: width, height, depth, then its middle (across, front to back)
+  const MACHINES = { radio: [3.88, 2.1, 1.32, 0.15, -0.2], laptop: [3.45, 0.14, 2.35, 0.2, 0.1], stereo: [5.4, 2.1, 1.24, 0.3, -0.16] };
+  const machine = standIn(new THREE.BoxGeometry(1, 1, 1), -2);
+  machine.visible = false;
+
   /* ---------- The record ---------- */
 
   const R = 1.505;
   const record = new THREE.Group(), disc = new THREE.Group();
   record.add(disc);
   const grooveMap = grooves([0.85, 0.741, 0.641, 0.532]);
-  const vinyl = new THREE.MeshStandardMaterial({ map: grooveMap, color: "#c9a88c", roughness: 0.42, envMapIntensity: 0.6 });
+  const vinyl = new THREE.MeshPhysicalMaterial({ map: grooveMap, color: "#c9a88c", roughness: 0.42, envMapIntensity: 0.6 });
   const edge = new THREE.MeshStandardMaterial({ color: "#0c0b0b", roughness: 0.35 });
   const body = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.02, 160), [edge, vinyl, vinyl]);
   const paper = new THREE.MeshStandardMaterial({ roughness: 0.75 });
@@ -83,6 +94,35 @@ export function createStage(canvas) {
   }));
   glint.position.y = 0.0125;
   record.add(glint);
+  // What glows in a pressing: added as it is, since the page adds it to the photograph as it is too
+  const shine = new THREE.Mesh(new THREE.CircleGeometry(R, 160).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+  }));
+  shine.position.y = 0.0128;
+  shine.visible = false;
+  disc.add(shine);
+  let pressing = null, lampFull = 46, lampLevel = 1;
+
+  /** Lights the hand, and presses the record, to suit where the table stands. */
+  function dress({ sun = ["#ffd1a3", 1.5], above: over = ["#ffc78c", 260], lamp: glow = ["#ff8a35", 46], fill: around = ["#a88a70", "#6b3217", 0.5], vinyl: colour, look, match = [3, 2.727, 1.344, 0.5] } = {}) {
+    daylight.color.set(sun[0]); daylight.intensity = sun[1];
+    above.color.set(over[0]); above.intensity = over[1];
+    lamp.color.set(glow[0]); lampFull = glow[1]; lamp.intensity = lampFull * lampLevel;
+    fill.color.set(around[0]); fill.groundColor.set(around[1]); fill.intensity = around[2];
+    pressing?.map.dispose(); pressing?.glow?.dispose();
+    pressing = colour ? pressed(colour, [0.85, 0.741, 0.641, 0.532], look) : null;
+    vinyl.map = pressing?.map || grooveMap;
+    shine.visible = Boolean(pressing?.glow);
+    shine.material.map = pressing?.glow || null;
+    shine.material.needsUpdate = true;
+    // match: its colour and its shine, measured so that nothing changes as the hand lifts it out of the photograph
+    vinyl.color.setRGB(...match.slice(0, 3));
+    vinyl.specularIntensity = match[3];
+    glint.material.opacity = 0.2 * match[3];
+    vinyl.needsUpdate = true;
+    edge.color.set(colour || "#0c0b0b");
+  }
+  dress();
   body.castShadow = body.receiveShadow = face.receiveShadow = true;
   record.visible = false;
 
@@ -167,9 +207,26 @@ export function createStage(canvas) {
     disc.rotation.y = -turn;
   }
 
+  /** Moves the hand past the first places to the last without stopping on the way, slowing only as it arrives. */
+  function glide(goals, seconds, { curve = ease.both, pose, posed = 0.85, during } = {}) {
+    const from = { position: hand.group.position.clone(), quaternion: hand.group.quaternion.clone() }, all = [from, ...goals], shape = hand.shape;
+    const path = new THREE.CatmullRomCurve3(all.map((g) => g.position), false, "centripetal"), n = goals.length;
+    const lengths = path.getLengths(n * 40), total = lengths.at(-1) || 1, reached = all.map((_, i) => lengths[i * 40] / total);
+    return tween(seconds, (t) => {
+      const u = path.getUtoTmapping(Math.min(1, Math.max(0, t)));
+      hand.group.position.copy(path.getPoint(u));
+      let i = 0;
+      while (i < n - 1 && t > reached[i + 1]) i++;
+      const f = Math.min(1, Math.max(0, (t - reached[i]) / Math.max(1e-6, reached[i + 1] - reached[i])));
+      hand.group.quaternion.slerpQuaternions(all[i].quaternion, all[i + 1].quaternion, f);
+      if (pose) hand.blendPose(shape, pose, Math.min(1, t / posed));
+      during?.(t);
+    }, curve);
+  }
+
   // Small things a hand might do before it goes. One is picked at random each time.
   const flourishes = [
-    async () => {},
+    null,
     async () => { // a ripple of the fingers
       await tween(0.95, (t) => ["index", "middle", "ring", "pinky"].forEach((name, i) => {
         hand.bone[`${name}0`].rotation.x = -0.16 + Math.sin(t * Math.PI * 4 - i * 0.8) * 0.32 * Math.sin(t * Math.PI);
@@ -197,40 +254,65 @@ export function createStage(canvas) {
     hand.setGrip(0);
     record.visible = false;
     hand.group.visible = true;
-    await travel("away", "hover", 0.8, ease.out, 0.2);
-    await Promise.all([travel("hover", "grip", 0.45, ease.soft), grip(0, 1, 0.5)]);
+    hand.group.position.copy(poses.away.position); hand.group.quaternion.copy(poses.away.quaternion);
+    const near = (t) => Math.min(1, Math.max(0, (t - 0.62) / 0.38)); // the fingers close as it gets there
+    await glide([poses.hover, poses.grip], 1.2, { curve: ease.reach, during: (t) => hand.setGrip(ease.soft(near(t))) });
     record.visible = true;
     onGrip();
-    await travel("grip", "lift", 0.42, ease.soft);
-    if (Math.random() < 0.4) { // sometimes it tips the record to catch the light
-      await travel("lift", "show", 0.42, ease.soft);
-      await travel("show", "away", 0.75, ease.in, 0.2);
-    } else {
-      await travel("lift", "away", 0.75, ease.in, 0.2);
-    }
+    await wait(0.05);
+    // Sometimes it tips the record on the way, to catch the light
+    await glide(Math.random() < 0.4 ? [poses.lift, poses.show, poses.away] : [poses.lift, poses.away], 1.3, { curve: ease.leave });
   }
   /** The hand brings another record and sets it down. */
   async function bring(source, onSet) {
     press(source, 0);
     hand.setGrip(1);
     record.visible = hand.group.visible = true;
-    await travel("away", "lift", 0.95, ease.out, 0.25);
-    await travel("lift", "grip", 0.5, ease.both);
+    hand.group.position.copy(poses.away.position); hand.group.quaternion.copy(poses.away.quaternion);
+    await glide([poses.lift, poses.grip], 1.5, { curve: ease.reach });
     onSet();
     await wait(0.06);
     record.visible = false;
-    await Promise.all([grip(1, 0, 0.3), wait(0.08).then(() => travel("grip", "hover", 0.45, ease.soft))]);
+    await grip(1, 0, 0.26);
   }
   async function leave() {
-    await flourishes[Math.floor(Math.random() * flourishes.length)]();
-    hand.setGrip(0);
-    await travel("hover", "away", 0.75, ease.in, 0.15);
+    const flourish = flourishes[Math.floor(Math.random() * flourishes.length)];
+    if (flourish) {
+      await travel("grip", "hover", 0.45, ease.soft);
+      await flourish();
+      hand.setGrip(0);
+      await travel("hover", "away", 0.8, ease.leave, 0.15);
+    } else await glide([poses.hover, poses.away], 1.1, { curve: ease.leave });
     hand.group.visible = false;
+  }
+
+  // One hand, one job: whatever is asked for next waits its turn.
+  let queue = Promise.resolve(), jobs = 0;
+  function alone(task) {
+    jobs++;
+    const done = queue.then(task).finally(() => { jobs--; });
+    queue = done.catch(() => {});
+    return done;
   }
 
   let size = [1, 1], geometry = null;
   return {
-    THREE, scene, camera, renderer, tween, wait, take, bring, leave, hand, poses, record, toStage,
+    alone,
+    get busy() { return jobs > 0; },
+    THREE, scene, camera, renderer, tween, wait, glide, take, bring, leave, hand, poses, record, toStage,
+    dress,
+    /** Lets the hand's shadow fall on the right thing. */
+    standFor(player, { turn = 0, scale = 1 } = {}) {
+      const size = MACHINES[player];
+      platter.visible = plinth.visible = !size;
+      machine.visible = Boolean(size);
+      if (!size || !geometry) return;
+      const middle = toStage(geometry.space.plinth);
+      machine.scale.set(size[0] * scale, size[1] * scale, size[2] * scale);
+      machine.position.set(middle.x + size[3] * scale, size[1] * scale / 2, middle.z + size[4] * scale);
+      machine.rotation.y = turn;
+    },
+    setLamp(level) { lampLevel = level; lamp.intensity = lampFull * level; },
     get size() { return size; },
     get space() { return geometry?.space; },
     /** Lines the camera up with the part of the photograph that is on screen. */

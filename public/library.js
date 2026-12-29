@@ -38,6 +38,10 @@ export function createLibrary(api) {
       const { items } = page(await api("/me/player/recently-played?limit=50"), (i) => toSong(i.track));
       return { items: items.filter((song, i) => items.findIndex((s) => s.uri === song.uri) === i), next: null };
     },
+    async song(uri) {
+      const [, kind, id] = uri.split(":");
+      return toSong(await api(`/${kind}s/${id}`));
+    },
     songs: async (record, from = 0) => (record.kind === "album"
       ? page(await api(`/albums/${record.id}/tracks?limit=50&offset=${from}`), (t) => toSong(t, record))
       : page(await api(`/playlists/${record.id}/items?limit=50&offset=${from}`), (i) => toSong(i.item || i.track)))

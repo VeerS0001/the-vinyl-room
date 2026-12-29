@@ -12,6 +12,7 @@ export function toView(data) {
   return {
     id: item.id || item.uri || item.name,
     uri: item.uri || "",
+    linked: item.linked_from?.uri || "", // the same song under the address it was asked for by
     title: item.name || "Unknown track",
     artist: (item.artists || []).map((a) => a.name).join(", ") || "Unknown artist",
     mainArtist: item.artists?.[0]?.name || "",
@@ -40,7 +41,7 @@ export function viewFromPlayer(state) {
 /** Where the song should be now, between two checks with Spotify. */
 export function estimateProgress(view, receivedAt, now) {
   if (!view) return 0;
-  const elapsed = view.isPlaying ? now - receivedAt : 0;
+  const elapsed = view.isPlaying && !view.held ? now - receivedAt : 0; // held: the hand is still at work
   return Math.min(view.durationMs, view.progressMs + elapsed);
 }
 
@@ -60,11 +61,8 @@ export function errorMessage(error) {
   if (reason === "NO_ACTIVE_DEVICE") return "Nothing is playing yet. Choose a record first.";
   if (reason === "PREMIUM_REQUIRED") return "Spotify Premium is needed to control playback.";
   if (status === 401) return "Your Spotify session ended. Please connect again.";
-  if (status === 403) {
-    return reason
-      ? "Spotify doesn't allow that right now."
-      : "Spotify hasn't let this account in yet. Ask the site's owner to add you to the app.";
-  }
+  if (reason === "NOT_LISTED") return "Spotify hasn't let this account in yet. Settings has two ways to fix it.";
+  if (status === 403) return "Spotify doesn't allow that right now.";
   if (status === 429) return "Spotify asked us to wait a moment.";
   if (error?.name === "TypeError") return "Can't reach Spotify. Check your connection.";
   return error?.message || "Something went wrong with Spotify.";

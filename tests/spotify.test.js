@@ -101,3 +101,11 @@ test("a tab that waited for another tab's refresh uses its token", async () => {
   });
   assert.equal(await spotify.token(), "fresh");
 });
+
+test("an account that isn't on the app's list is recognised", async () => {
+  const words = "Check settings on https://developer.spotify.com/dashboard, the user may not be registered.";
+  const { spotify } = setup([reply(403, words), reply(403, { error: { status: 403, message: words } }), reply(403, { error: { status: 403, message: "Insufficient client scope" } })]);
+  await assert.rejects(spotify.api("/me/player"), { status: 403, reason: "NOT_LISTED" });
+  await assert.rejects(spotify.api("/me/player"), { status: 403, reason: "NOT_LISTED" });
+  await assert.rejects(spotify.api("/me/player"), { status: 403, reason: "" });
+});

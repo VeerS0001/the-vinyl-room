@@ -20,7 +20,9 @@ app.use(express.static(path.join(__dirname, "public")));
 app.get("/api/config", (_req, res) => {
   res.json({
     spotifyClientId: process.env.SPOTIFY_CLIENT_ID || published.spotifyClientId || "",
-    spotifyRedirectUri: redirectUri
+    spotifyRedirectUri: redirectUri,
+    supabaseUrl: process.env.SUPABASE_URL || published.supabaseUrl || "",
+    supabaseKey: process.env.SUPABASE_KEY || published.supabaseKey || ""
   });
 });
 
