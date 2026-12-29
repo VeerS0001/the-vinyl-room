@@ -1,5 +1,6 @@
 // Draws the listening room: photographs of a 3D scene, with the live album cover,
 // turning record and moving tonearm composited in the photographs' own light.
+import { LAMP_FOOT } from "./gear-math.js";
 import { homography, pickLayout, placeView, armTarget, stepTowards, project } from "./room-math.js";
 
 const VERTEX = `#version 300 es
@@ -13,14 +14,15 @@ uniform sampler2D dark, light, arm, coverA, coverB, paper, bare;
 uniform mat3 toSleeve, toRecord, toPaper;
 uniform vec4 view, armBox, bareBox;
 uniform float fade, turn, labelRadius, seed, hasPaper, lifted, dim, aspect, horizon;
-uniform vec2 lamp, beam, ball; // lamp: where it stands. beam, ball: position or time, then strength
+uniform vec2 lamp, wick, beam, ball; // lamp: where it stands. beam, ball: position or time, then strength
 uniform vec2 pixels;
 uniform float sill, time, knock, beams, pressing, scenery; // see SCENERY and PRESSING below
 uniform sampler2D unlit, player; // the room with its lamp off; another player in the turntable's place
 uniform vec4 spot; // the player: its middle, and how far it reaches
 uniform vec4 playerBox, cones[4]; // cones: the middle and reach of each speaker that moves
 uniform float rainy; // 1: rain falls outside. -1: it runs down a window we can't see, and its light plays on the wall
-uniform float other, lampLevel, flame, dj, beat; // other: 1 when it isn't the turntable. beat: how many have gone by
+uniform float taken; // 1 while the cover is out of its sleeve
+uniform float other, lampLevel, flame, dj, beat, lofi; // other: 1 when it isn't the turntable. beat: how many have gone by
 uniform vec3 lampGlow;
 uniform vec3 glowA, glowB, swirl;
 
@@ -48,18 +50,21 @@ float panes(vec2 q) {
   vec2 pane = 1. - smoothstep(.34, .5, cell);
   return pane.x * pane.y * on.x * on.y;
 }
-// Spots from a turning mirror ball
-vec3 spots(vec2 q, float time) {
-  q.x += time * .055;
-  q *= 7.5;
-  vec2 cell = floor(q);
-  q -= cell + .5 + (vec2(hash(cell), hash(cell + 7.)) - .5) * .5;
-  float size = .13 + hash(cell + 3.) * .09;
-  float spot = 1. - smoothstep(size * .45, size, length(q * vec2(1., 1.25)));
-  float hue = hash(cell + 11.);
-  return spot * (hue < .3 ? vec3(1., .55, .35) : hue < .5 ? vec3(.5, .75, 1.) : vec3(1., .92, .74));
-}
 float sq(float x) { return x * x; }
+// What a turning mirror ball throws: small soft patches of light, each from one tile, drifting together
+vec3 spots(vec2 q, float time) {
+  vec3 sum = vec3(0.);
+  for (int i = 0; i < 2; i++) {
+    float n = float(i);
+    vec2 at = q * (6.2 + n * 3.6) + vec2(time * (.34 + n * .24), n * 3.7 + sin(q.x * 1.4 + n) * .22), cell = floor(at);
+    at -= cell + .5 + (vec2(hash(cell + n), hash(cell + 7. + n)) - .5) * .56;
+    float lean = (hash(cell + 21.) - .5) * 1.2, size = .10 + hash(cell + 3.) * .10;
+    at = mat2(cos(lean), -sin(lean), sin(lean), cos(lean)) * at * vec2(1., 1.45);
+    float edge = length(max(abs(at) - size * .42, 0.)), hue = hash(cell + 11.);
+    sum += exp(-sq(edge / (size * .52))) * (.25 + .75 * hash(cell + 17.)) * step(.16, hash(cell + 29.)) * (hue < .22 ? vec3(1., .62, .42) : hue < .42 ? vec3(.56, .74, 1.) : hue < .54 ? vec3(1., .58, .88) : vec3(1., .95, .84));
+  }
+  return sum;
+}
 // Flakes or drops, falling in layers. Returns how much light one throws here.
 float falling(vec2 q, float size, float pace, float lean, float stretch) {
   q.x += q.y * lean;
@@ -85,45 +90,43 @@ vec3 shafts(vec2 q) {
   return sum;
 }
 // A DJ's rig: heads on a truss that swing together on the beat and change colour every four
-vec3 djHue(float n) { float bar = floor(beat / 4.); return .5 + .5 * cos((bar * 1.7 + n * 2.1) + vec3(0., 2.1, 4.2)); }
+vec3 djHue(float n) { float bar = floor(beat / 4.); vec3 h = .5 + .5 * cos((bar * 1.7 + n * 2.1) + vec3(0., 2.1, 4.2)); return mix(vec3(dot(h, vec3(.36, .44, .20))), h, .72) * vec3(1.06, .92, 1.04); }
+float eased() { return floor(beat) + smoothstep(0., .70, fract(beat)); }
+// Smoke, thin and uneven: without it a beam couldn't be seen at all
+float smoke(vec2 q) { float a = noise(q * vec2(2.6, 1.9) + vec2(time * .07, -time * .04)), b = noise(q * vec2(7., 4.4) - vec2(time * .10, time * .06) + 5.); return .16 + 1.35 * sq(a * .68 + b * .32); }
 vec3 rig(vec2 q) {
   vec3 sum = vec3(0.);
-  float ease = floor(beat) + smoothstep(0., .55, fract(beat));
+  float ease = eased(), thick = smoke(q);
   for (int i = 0; i < 6; i++) {
     float n = float(i), side = mod(n, 2.) * 2. - 1.;
-    vec2 from = vec2((n + .5) / 6. * aspect, -.06), to = q - from;
-    float swing = sin(ease * .785 + n * .9) * .58 * side, angle = atan(to.x, to.y);
-    float narrow = .024 + .016 * sin(ease * .39 + n);
-    float shaft = exp(-sq((angle - swing) / narrow)) + .30 * exp(-sq((angle - swing) / (narrow * 3.)));
-    float haze = .62 + .55 * noise(q * vec2(5., 3.) + vec2(time * .12, -time * .07) + n);
-    sum += djHue(mod(n, 3.)) * shaft * haze * exp(-length(to) * .85) / (.35 + length(to) * .5);
-    sum += djHue(mod(n, 3.)) * exp(-dot(to, to) * 900.) * 1.6; // the lens itself
+    vec2 from = vec2((n + .5) / 6. * aspect, -.10), to = q - from;
+    float swing = sin(ease * .785 + n * .9) * .58 * side, away = atan(to.x, to.y) - swing, span = length(to);
+    float narrow = .034 + .018 * sin(ease * .39 + n);
+    float shaft = .62 * exp(-sq(away / narrow)) + .30 * exp(-sq(away / (narrow * 2.6)));
+    sum += djHue(mod(n, 3.)) * shaft * thick * exp(-span * 1.5) / (.42 + span) * (.7 + .3 * hash(vec2(n, floor(beat / 2.))));
   }
   return sum;
 }
-// Where those beams land on the desk
+// Where those beams land on the desk: soft at the edge, and broken up by the patterned glass in the lamp
 vec3 pools(vec2 q) {
   vec3 sum = vec3(0.);
-  float ease = floor(beat) + smoothstep(0., .55, fract(beat));
+  float ease = eased();
   for (int i = 0; i < 4; i++) {
-    float n = float(i);
-    vec2 to = q - vec2(aspect * (.5 + .46 * sin(ease * .52 + n * 1.7)), .82 + .10 * cos(ease * .37 + n * 2.3));
-    sum += djHue(mod(n, 3.)) * smoothstep(.17, .10, length(to * vec2(.8, 1.7)));
+    float n = float(i), turn = ease * .35 + n;
+    vec2 to = (q - vec2(aspect * (.5 + .46 * sin(ease * .52 + n * 1.7)), .84 + .10 * cos(ease * .37 + n * 2.3))) * vec2(.72, 1.75);
+    vec2 way = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * to;
+    sum += djHue(mod(n, 3.)) * exp(-dot(to, to) * 62.) * (.45 + .85 * smoothstep(.30, .66, noise(way * 26. + n * 9.)));
   }
   return sum;
 }
 // Two heads that stay on the player: one from each side, crossing over it on the beat
 vec3 aimed(vec2 q, vec2 middle, vec2 reach) {
   vec3 sum = vec3(0.);
-  float ease = floor(beat) + smoothstep(0., .55, fract(beat));
+  float ease = eased();
   for (int i = 0; i < 2; i++) {
     float n = float(i), side = n * 2. - 1.;
-    vec2 at = middle + reach * vec2(side * .42 + .34 * sin(ease * .785 + n * 2.4), .10 * cos(ease * .52 + n));
-    vec2 from = vec2(aspect * (.5 + side * .34), -.06), way = normalize(at - from), to = q - from;
-    float along = dot(to, way), across = abs(dot(to, vec2(-way.y, way.x))), far = length(at - from), wide = mix(.006, reach.x * .30, clamp(along / far, 0., 1.));
-    float foot = smoothstep(1.15, .45, length((q - at) / (reach * vec2(.80, 1.05))));
-    float haze = smoothstep(wide * 1.5, 0., across) * smoothstep(0., .08, along) * smoothstep(far * 1.02, far * .55, along) * (.55 + .5 * noise(q * vec2(5., 3.) - vec2(time * .1, time * .05) + n));
-    sum += djHue(n) * (foot + haze * .10);
+    vec2 at = middle + reach * vec2(side * .34 + .34 * sin(ease * .785 + n * 2.4), .10 * cos(ease * .52 + n)), to = (q - at) / (reach * vec2(.86, 1.10));
+    sum += djHue(n) * exp(-dot(to, to) * 1.35);
   }
   return sum;
 }
@@ -179,6 +182,14 @@ void main() {
         solid += smoothstep(.03, .10, length(texture(player, clamp(at + d, 0., 1.)).rgb - texture(dark, p + d * playerBox.zw).rgb));
       }
       solid = smoothstep(1.5, 5., solid) * inPlayer;
+      if (solid < 1.) { // a wide flat top the colour of the view: it has the player on both sides of it
+        vec2 sides = vec2(0.);
+        for (int i = 1; i <= 9; i++) for (int j = 0; j < 2; j++) {
+          vec2 d = vec2(float(i) * .052 * (float(j) * 2. - 1.), 0.);
+          if (within(at + d, .035) > 0.) sides[j] = max(sides[j], smoothstep(.05, .14, length(texture(player, at + d).rgb - texture(dark, p + d * playerBox.zw).rgb)));
+        }
+        solid = max(solid, sides.x * sides.y * inPlayer);
+      }
       scene = mix(scene, there, inPlayer);
     }
   }
@@ -215,7 +226,8 @@ void main() {
   // What the light falls on: the cover, the label, or their colour bouncing around the room
   vec3 bounce = mix(textureLod(coverA, vec2(.5), 9.).rgb, textureLod(coverB, vec2(.5), 9.).rgb, fade);
   vec3 ink = bounce;
-  ink = mix(ink, art(clamp(sleeve, 0., 1.)), inside(sleeve));
+  vec3 board = vec3(.42, .27, .15) * (.90 + .16 * noise(sleeve * vec2(5., 160.)) + .06 * noise(sleeve * 9.));
+  ink = mix(ink, mix(art(clamp(sleeve, 0., 1.)), board, taken), inside(sleeve));
   vec2 lab = spun / labelRadius;
   float onLabel = (1. - smoothstep(labelRadius - edge, labelRadius + edge, r)) * spin;
   if (other < .5 && r < labelRadius + .05) {
@@ -246,13 +258,20 @@ void main() {
   vec3 cool = (textureLod(unlit, p, 5.).rgb + .020) / (textureLod(dark, p, 5.).rgb + .020);
   vec3 without = clamp(dimmer * cool / max(dot(cool, grey), .05), 0., 1.25);
   scene *= max(mix(without, vec3(1.), level), 0.);
-  float near = length(lampward);
-  scene += lampGlow * level * (.060 * exp(-near * 10.) + .030 * exp(-near * 3.2)) * (1. - dim);
+  float near = length(lampward), burns = length((p - wick) * vec2(aspect, 1.));
+  scene += lampGlow * level * (.060 * exp(-near * 10.) + .030 * exp(-near * 3.2) + flame * (.20 * exp(-burns * 46.) + .10 * exp(-burns * 15.))) * (1. - dim);
+
+  // A flame or a bulb is as bright as ever when the rest goes dim
+  float alight = smoothstep(.62, .95, dot(scene, grey)) * smoothstep(.16, .06, near) * lampLevel;
 
   // Passing moods: the lamp falters, a car goes by, someone sets a mirror ball turning
   scene *= 1. - dim * (.36 + .5 / (1. + dot(lampward, lampward) * 6.)) * vec3(.9, 1., 1.12);
   if (beam.y > 0.) scene *= 1. + beam.y * panes((p - vec2(beam.x, horizon - .5)) / vec2(.62 / aspect, .44)) * mix(.12, 1., wall) * vec3(1., .9, .72);
-  if (ball.y > 0.) scene *= 1. - ball.y * .34 + ball.y * 1.25 * spots(p * vec2(aspect, 1.), ball.x) * mix(.6, 1., wall);
+  if (ball.y > 0.) {
+    vec3 thrown = spots(p * vec2(aspect, 1.), ball.x) * mix(.75, 1., wall);
+    scene *= 1. - ball.y * .42 * (1. - dj * .85) * (1. - alight);
+    scene += (scene * 1.9 + .022) * thrown * ball.y * max(1. - scene, 0.);
+  }
 
   // What the weather and the city are doing
   vec2 flat2 = p * vec2(aspect, 1.);
@@ -264,11 +283,10 @@ void main() {
       float rain = falling(flat2, .012, .95, .10, 9.) * .16 + falling(flat2 + 4.3, .020, 1.35, .10, 9.) * .13;
       scene += rain * far * (.35 + scene * 2.2);
       float sign = smoothstep(.45, .85, max(scene.r, max(scene.g, scene.b)));
-      scene *= 1. + far * sign * (.34 * knock - .10 + .16 * (noise(floor(p * vec2(26., 16.)) + floor(time * 9.) * .37) - .5) * step(.8, hash(floor(p * vec2(26., 16.)) + floor(time * .7))));
+      scene *= 1. + far * sign * (.34 * knock - .10 + .16 * (noise(vec2(time * 9., p.x * 5.)) - .5) * smoothstep(.55, .75, noise(p * vec2(13., 8.) + floor(time * .7) * 7.3)));
     } else if (scenery > 2.5 && scenery < 3.5) {
       float lit = smoothstep(.30, .62, dot(scene, vec3(.4, .4, .2)));
-      vec2 room = floor(p * vec2(84., 60.));
-      scene *= 1. + far * lit * (.42 * (noise(room * 1.7 + time * .45) - .5) + .10 * knock);
+      scene *= 1. + far * lit * (.40 * (noise(p * vec2(31., 20.) + vec2(time * .31, -time * .23)) - .5) + .10 * knock);
     } else if (scenery > 3.5 && scenery < 4.5) {
       scene *= 1. + far * .10 * (noise(vec2(p.x * 40., p.y * 160. - time * 1.4)) - .5) * smoothstep(horizon * .52, horizon * .7, p.y);
     } else if (scenery > 4.5) {
@@ -292,21 +310,28 @@ void main() {
     scene *= 1. - wall * -rainy * (.055 + .085 * runs) * vec3(1., .96, .88);
   }
   if (dj > 0.) {
-    float hit = .55 + .45 * knock;
-    scene *= 1. - dj * .30; // the house lights go down
-    scene += rig(flat2) * dj * hit * mix(.10, .62, wall) * (1. - scene * .55);
-    scene += (scene * 3.2 + .010) * pools(flat2) * dj * hit * (1. - wall);
+    float hit = .62 + .38 * knock;
+    scene *= mix(vec3(1.), mix(vec3(.60, .60, .67), vec3(.48, .48, .56), wall), dj * (1. - alight)); // the house lights go down, or no beam would show
     vec3 onPlayer = aimed(flat2, spot.xy * vec2(aspect, 1.), spot.zw * vec2(aspect, 1.));
-    scene += (scene * mix(1.9, 3.4, inPlayer) + mix(.030, .060, inPlayer)) * onPlayer * dj * hit * max(1. - scene * .6, 0.) * (1. - far * (1. - solid) * .93); // dark wood and metal need more of it to show
+    vec3 thrown = rig(flat2) * mix(.22, 1.45, wall) + (scene * 2.6 + .006) * pools(flat2) * (1. - wall)
+      + (scene * mix(1.5, 2.7, inPlayer) + mix(.012, .030, inPlayer)) * onPlayer * (1. - far * (1. - solid) * .95);
+    scene += thrown * dj * hit * max(1. - scene, 0.); // light on light nears white slowly, as film does
     if (other < .5 && r > labelRadius && r < .985) { // the grooves throw each light back as a pair of streaks through the middle
-      float ease = floor(beat) + smoothstep(0., .55, fract(beat)), round = atan(q.y, q.x), cut = .72 + .28 * noise(vec2(r * 150., 3.)), rim2 = smoothstep(.985, .95, r) * smoothstep(labelRadius, labelRadius + .04, r);
+      float ease = eased(), round = atan(q.y, q.x), cut = .72 + .28 * noise(vec2(r * 150., 3.)), rim2 = smoothstep(.985, .95, r) * smoothstep(labelRadius, labelRadius + .04, r);
       for (int i = 0; i < 2; i++) {
         float n = float(i), turned = abs(cos(round - mix(2.45, .70, n) - .42 * sin(ease * .785 + n * 2.4)));
-        scene += djHue(n) * (.52 * pow(turned, 70.) + .20 * pow(turned, 14.)) * cut * rim2 * dj * hit * (1. - armHere) * (1. - off);
+        scene += djHue(n) * (.40 * pow(turned, 70.) + .15 * pow(turned, 14.)) * cut * rim2 * dj * hit * (1. - armHere) * (1. - off);
       }
     }
   }
   if (beams > 0.) scene += shafts(flat2) * beams * mix(.05, 1., wall) * (.10 + .20 * knock) * (1. - scene * .6);
+
+  if (lofi > 0.) { // late, warm and unhurried: a haze over the lamp, the darks lifted, the colours faded a little
+    vec3 haze = textureLod(dark, p, 5.).rgb * (.35 + .65 * lampLevel);
+    vec3 soft2 = mix(scene * .80, vec3(dot(scene, grey)) * .80, .22) + haze * .20;
+    soft2 = soft2 * vec3(1.05, .94, .84) + vec3(.022, .013, .020);
+    scene = mix(scene, soft2 * (1. + .035 * sin(time * .7)), lofi);
+  }
 
   // Lens falloff and film grain
   vec2 v = screen - .5;
@@ -376,7 +401,7 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
   gl.enableVertexAttribArray(gl.getAttribLocation(program, "a"));
   gl.vertexAttribPointer(gl.getAttribLocation(program, "a"), 2, gl.FLOAT, false, 0, 0);
   const uniform = (name) => gl.getUniformLocation(program, name);
-  const at = Object.fromEntries(["toSleeve", "toRecord", "toPaper", "view", "armBox", "fade", "turn", "labelRadius", "seed", "pixels", "hasPaper", "bareBox", "lifted", "dim", "aspect", "horizon", "lamp", "beam", "ball", "sill", "time", "knock", "beams", "pressing", "scenery", "glowA", "glowB", "swirl", "playerBox", "spot", "cones", "other", "lampLevel", "flame", "dj", "beat", "lampGlow", "rainy"].map((n) => [n, uniform(n)]));
+  const at = Object.fromEntries(["toSleeve", "toRecord", "toPaper", "view", "armBox", "fade", "turn", "labelRadius", "seed", "pixels", "hasPaper", "bareBox", "lifted", "dim", "aspect", "horizon", "wick", "lamp", "beam", "ball", "sill", "time", "knock", "beams", "pressing", "scenery", "glowA", "glowB", "swirl", "playerBox", "spot", "cones", "other", "lampLevel", "flame", "dj", "beat", "lofi", "lampGlow", "rainy", "taken"].map((n) => [n, uniform(n)]));
 
   const sharp = gl.getExtension("EXT_texture_filter_anisotropic");
   const units = ["dark", "light", "arm", "coverA", "coverB", "paper", "bare", "unlit", "player"];
@@ -401,7 +426,7 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
   const state = {
     layout: null, geometry: null, place, shown: "", began: performance.now(), knock: 0, frames: [], frame: 0, shownFrame: -1, decoding: false,
     lampGain: 1, playing: false, loaded: false, progress: 0, speed: 0, turn: 0.6, fade: 1, seed: 1, last: 0, running: false,
-    held: false, lifted: 0, party: 0, beams: 0, beat: 0, dj: 0, lamp1: 1, weather: true, rain: false, player, marks: null, settled: [], light: { dim: 0, beam: [0, 0], ball: [0, 0] }
+    held: false, lifted: 0, taken: 0, party: 0, beams: 0, beat: 0, dj: 0, lofi: 0, lofiTo: 0, clock: 0, lamp1: 1, weather: true, rain: false, player, marks: null, settled: [], ball: [0, 0], light: { dim: 0, beam: [0, 0], ball: [0, 0] }
   };
   const blank = plainSleeve();
   upload("coverA", blank, true);
@@ -420,6 +445,10 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
     if (wet > 0 && scenery === "snow") gl.uniform1f(at.scenery, 0);
     gl.uniform1f(at.rainy, wet);
     gl.uniform1f(at.flame, lamp.flame && !reducedMotion ? 1 : 0);
+    if (lamp.flame && state.geometry) { // its own light comes from the flame, not the middle of the glass
+      const { at: foot, s } = LAMP_FOOT[state.layout], [x, y, z] = lamp.touch;
+      gl.uniform2fv(at.wick, project(state.geometry, [foot[0] + x * s, foot[1] + y * s, foot[2] + (z + 0.012) * s]));
+    }
     gl.uniform3fv(at.lampGlow, lamp.glow || [1, 0.55, 0.22]);
     state.lampGain = lamp.gain || 1; // above 1 the lamp gives more light than it did in the photograph
     gl.uniform1f(at.pressing, PRESSING[pressing]);
@@ -545,7 +574,10 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
     state.last = now;
 
     // A heavy platter takes a moment to reach speed, and to stop
-    const goal = state.playing && !state.held && !reducedMotion ? REVOLUTION : 0;
+    const goal = state.playing && !state.held && !reducedMotion ? REVOLUTION * (1 - 0.3 * state.lofi) : 0;
+    state.lofi += (state.lofiTo - state.lofi) * (1 - Math.exp(-dt / 0.8));
+    if (Math.abs(state.lofiTo - state.lofi) < 0.004) state.lofi = state.lofiTo;
+    state.clock = (state.clock + dt * (1 - 0.5 * state.lofi)) % 3600;
     state.speed += (goal - state.speed) * (1 - Math.exp(-dt / (goal ? 0.45 : state.held ? 0.12 : 0.3)));
     if (!goal && state.speed < 0.02) state.speed = 0;
     state.turn = (state.turn + state.speed * dt) % (Math.PI * 2);
@@ -562,7 +594,9 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
 
     gl.uniform1f(at.turn, -state.turn); // clockwise, seen from above
     gl.uniform1f(at.lifted, state.lifted);
-    gl.uniform1f(at.time, ((now - state.began) / 1000) % 3600);
+    gl.uniform1f(at.taken, state.taken);
+    gl.uniform1f(at.time, state.clock);
+    gl.uniform1f(at.lofi, state.lofi);
     gl.uniform1f(at.knock, state.knock);
     gl.uniform1f(at.beams, reducedMotion ? 0 : state.beams * state.party);
     gl.uniform1f(at.beat, state.beat % 4096);
@@ -570,12 +604,12 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
     gl.uniform1f(at.lampLevel, state.lamp1 * state.lampGain);
     gl.uniform1f(at.dim, state.light.dim);
     gl.uniform2fv(at.beam, state.light.beam);
-    gl.uniform2fv(at.ball, state.light.ball);
+    gl.uniform2fv(at.ball, state.light.ball[1] > state.ball[1] ? state.light.ball : state.ball);
     gl.uniform1f(at.fade, state.fade * state.fade * (3 - 2 * state.fade));
     gl.uniform1f(at.seed, state.seed);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    const moving = state.speed || goal || state.fade < 1 || Math.round(state.frame) !== target || state.settled.length;
+    const moving = state.speed || goal || state.fade < 1 || Math.round(state.frame) !== target || state.settled.length || state.lofi !== state.lofiTo;
     if (moving) wake();
     else if (state.alive && !reducedMotion && !document.hidden) setTimeout(wake, 24); // the view goes on moving, more gently
   }
@@ -621,6 +655,10 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
     },
     /** dim: 0 to 1. beam: [where it is, strength]. ball: [seconds, strength]. */
     setLight(change) { Object.assign(state.light, change); wake(); },
+    /** The cover is out of its sleeve, in someone's hand. */
+    setTaken(taken) { state.taken = taken; wake(); },
+    /** The disco's mirror ball: [how far it has turned, strength]. */
+    setBall(ball) { state.ball = ball; wake(); },
     /** Puts a cover on the sleeve and label. Resolves to false if the image could not be used. */
     async setCover(url, { title, artist } = {}) {
       const mine = ++coverRequest;
@@ -653,6 +691,8 @@ export async function createRoom(canvas, { onView, reducedMotion = false, place,
       Object.assign(state, { knock, party, dj, beat });
       wake();
     },
+    /** Warm, soft and slow, or as it was. */
+    setLofi(on) { state.lofiTo = on ? 1 : 0; state.last = performance.now(); wake(); },
     setPaper(source) { upload("paper", source, true); wake(); },
     setPlaying(playing) { state.playing = playing; state.last = performance.now(); wake(); },
     /** engaged: a record is on, so the needle rests on it even while paused. */

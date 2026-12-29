@@ -4,6 +4,8 @@ import { createRoom } from "./room.js";
 import { findLyrics, lineAt } from "./lyrics.js";
 import { createChanger, recordKey } from "./changer.js";
 import { createWebPlayer } from "./webplayer.js";
+import { createOpenPlayer } from "./openplayer.js";
+import { createShelf, LOFI } from "./shelf.js";
 import { createLibrary } from "./library.js";
 import { createCrate } from "./crate.js";
 import { demoView } from "./demo.js";
@@ -11,24 +13,33 @@ import { createParty, newRoomCode, cleanCode, deckPosition, follow, nextAsked, i
 import { network } from "./peer.js";
 import { createPartyPanel, hueOf } from "./party-panel.js";
 import { PLACES, PLACE_IDS, placeNamed } from "./places.js";
-import { createScreen, videoSearch } from "./screen.js";
+import { detailsOf, shortTitle } from "./photo-back.js";
+import { createFacts, lookAt } from "./facts.js";
+import { createScreen, songPage, videoSearch } from "./screen.js";
 import { createLights } from "./lights.js";
 import { PLAYERS, playerNamed } from "./gear-math.js";
 import { createFriends, identity } from "./friends.js";
 import { createFriendsPanel } from "./friends-panel.js";
 import { createAccount } from "./account.js";
-import { RESTING } from "./beat.js";
+import { beatIn } from "./beat.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { view: null, receivedAt: 0, demo: 0, scrubbing: false };
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 let toastTimer;
-function toast(message) {
+/** A word to the listener. offer: { label, run } puts a button beside it, and leaves it up for longer. */
+function toast(message, offer) {
   $("toast").textContent = message;
+  if (offer) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "text-button"; button.textContent = offer.label;
+    button.addEventListener("click", () => { $("toast").classList.remove("show"); offer.run(); });
+    $("toast").append(button);
+  }
   $("toast").classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 3600);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), offer ? 9000 : 3600);
 }
 
 async function loadConfig() {
@@ -40,8 +51,7 @@ async function loadConfig() {
   catch { return { spotifyClientId: "", spotifyRedirectUri: here }; }
 }
 const config = await loadConfig();
-const ownId = localStorage.getItem("own-client-id") || "";
-if (ownId) config.spotifyClientId = ownId;
+localStorage.removeItem("own-client-id"); // nobody has to bring one any more
 
 // Spotify only accepts 127.0.0.1 (not localhost), and the sign-in must start and end on the same address.
 if (location.hostname === "localhost" && new URL(config.spotifyRedirectUri).hostname === "127.0.0.1") {
@@ -56,29 +66,44 @@ const spotify = createSpotify({
   lock: (task) => (navigator.locks ? navigator.locks.request("spotify-refresh", task) : task())
 });
 
+const shelf = createShelf({ fetch: (...args) => window.fetch(...args), storage: localStorage });
+
 /* ---------- Drawing ---------- */
 
-const IDLE = { title: "Put a record on", artist: "Connect Spotify, or press play to look around." };
-const LOCKED = { title: "Almost in", artist: "Spotify hasn't let this account in yet." };
+const IDLE = { title: "Put a record on", artist: "Press play, or choose a record." };
 const QUIET = { title: "Nothing playing", artist: "Press play to carry on, or choose a record." };
 
+let turning = false, retell = null; // while the cover is held up: what puts the right song on its back
+let sounds = null; // Null until they have loaded
 let room = null; // Null until the photographs have loaded; everything else works without it.
 let stage = null; // The live hand and surprises. Null until loaded, or if this browser can't.
 let surprises = null;
+let disco = null, discoOn = false, lofiOn = false; // The mirror ball.
+let photo = null; // The cover, when it's picked up.
 let gear = null; // The radio, laptop, stereo, lamp and earphones, for the hand to work.
 let changeRecord = null;
 let shownSong = "";
 let shownCover = null;
 
 /** Letters the song on the wall, with a short fade when it changes. */
+/** The largest lettering that fits between the buttons and the sleeve, whole. */
+function fitTitle() {
+  const now = document.querySelector(".now"), title = $("track-title"), space = parseFloat($("stage").style.getPropertyValue("--title-space"));
+  title.style.fontSize = "";
+  if (!space) return;
+  let size = parseFloat(getComputedStyle(title).fontSize);
+  while (size > 19 && (now.offsetHeight > space || title.scrollHeight > title.clientHeight + 2 || title.scrollWidth > title.clientWidth + 1)) title.style.fontSize = `${size -= 1.5}px`;
+}
 function setSong(title, artist) {
   const song = `${title}\n${artist}`;
   if (song === shownSong) return;
   const first = !shownSong;
   shownSong = song;
   const write = () => {
-    $("track-title").textContent = $("track-title").title = title;
+    $("track-title").textContent = shortTitle(title);
+    $("track-title").title = title;
     $("track-artist").textContent = $("track-artist").title = artist;
+    fitTitle();
     document.querySelector(".now").classList.remove("changing");
   };
   if (first) return write();
@@ -172,7 +197,7 @@ function drawLyrics() {
 }
 
 async function setLyrics(view) {
-  const song = lyrics.on && view && !view.demo && !view.strange ? view.id : null;
+  const song = lyrics.on && view && !view.demo && !view.strange && !view.open ? view.id : null;
   if (song === lyrics.song) return;
   lyrics.song = song;
   showLyrics(null);
@@ -214,7 +239,7 @@ function drawProgress() {
 
 function render() {
   const { view } = state;
-  const { title, artist } = view || (!spotify.isConnected() ? IDLE : state.locked ? LOCKED : QUIET);
+  const { title, artist } = view || (full() ? QUIET : IDLE);
   setSong(title, artist);
   setCover(view);
   setLyrics(view);
@@ -224,12 +249,19 @@ function render() {
   const real = Boolean(view && !view.demo && !view.strange);
   $("watch-link").hidden = !real;
   if (real) $("watch-link").href = videoSearch(view);
-  crate.setPlaying(view?.uri);
+  const page = songPage(view?.uri);
+  $("song-link").hidden = !page;
+  $("cover-button").hidden = !view;
+  $("held-link").hidden = !page;
+  if (page) $("held-link").href = page;
+  if (page) $("song-link").href = page;
+  fitTitle();
+  crate.setPlaying(full() ? view?.uri : web?.record);
   shareDeck();
   // Music on another device can be brought over; shuffle and repeat belong to the player here.
-  $("play-here").hidden = !(view?.isPlaying && !view.here && !view.demo && !following() && spotify.isConnected());
+  $("play-here").hidden = !(view?.isPlaying && !view.here && !view.demo && !following() && full());
   for (const [id, on] of [["shuffle", view?.shuffle], ["repeat", view?.repeat]]) {
-    $(id).disabled = !view?.here;
+    $(id).disabled = !view?.here || Boolean(view.open);
     $(id).setAttribute("aria-pressed", Boolean(on));
   }
   $("repeat").classList.toggle("one", view?.repeat === 2);
@@ -241,15 +273,11 @@ function render() {
 
 function showConnection() {
   const connected = spotify.isConnected();
-  $("spotify-status").textContent = !connected ? "Not connected" : state.locked ? "Signed in, but not let in yet" : "Connected";
-  $("locked-help").hidden = !(connected && state.locked);
-  $("get-in").hidden = !(connected && state.locked);
-  $("own-app-reset").hidden = !ownId;
-  $("spotify-connect-drawer").textContent = connected ? "Connected" : "Connect Spotify";
-  $("spotify-connect-drawer").hidden = connected;
+  $("spotify-status").textContent = !connected ? "Ready to play. There's nothing to set up." : full() ? "Connected to your Spotify account." : "Ready to play. Spotify doesn't share this account's own playlists with this site.";
+  $("library-offer").hidden = connected || !config.spotifyClientId;
   $("spotify-disconnect").hidden = !connected;
-  $("spotify-connect").hidden = connected;
-  $("setup-note").hidden = Boolean(config.spotifyClientId);
+  $("volume").disabled = !full();
+  $("volume").title = full() ? "" : "Use the volume on your device: Spotify's own player has none to give";
 }
 
 let lastView = null;
@@ -258,7 +286,7 @@ let lastView = null;
 async function openStage() {
   if (still.matches) return;
   try {
-    const [{ createStage }, { createSurprises }, { createGear }] = await Promise.all([import("./stage.js"), import("./surprises.js"), import("./gear.js")]);
+    const [{ createStage }, { createSurprises }, { createGear }, { createDisco }, { createPhoto }] = await Promise.all([import("./stage.js"), import("./surprises.js"), import("./gear.js"), import("./disco.js"), import("./photo.js")]);
     const made = createStage($("live"));
     made.setView(lastView);
     surprises = createSurprises({ stage: made, room, shadows: $("shadows"), far: $("far") });
@@ -269,11 +297,19 @@ async function openStage() {
     gear.setView(lastView);
     gear.setLamp(lampOn, false);
     if (earsOn) { gear.setPlugged(true); }
+    disco = createDisco({ stage: made, room, knock: () => lights.knock });
+    disco.dress(place);
+    disco.setView(lastView);
+    photo = createPhoto({ stage: made, room });
+    photo.setView(lastView);
+    made.interrupt = () => photo.putBack();
+    if (discoOn) disco.set(true);
     stage = made;
+    made.pace = lofiOn ? 0.72 : 1;
     if (surprisesOn()) surprises.start();
     // For trying things out: open the page with #backstage, then backstage.surprises.play("catShadow").
     dressStage();
-    if (location.hash === "#backstage") window.backstage = { stage, gear, sounds, lights, surprises, room, hold, get party() { return party; }, state, goTo };
+    if (location.hash === "#backstage") window.backstage = { stage, gear, disco, photo, sounds, lights, surprises, room, hold, get party() { return party; }, state, goTo };
   } catch (error) {
     console.warn("The live layer is off:", error);
   }
@@ -291,18 +327,20 @@ const canPerform = () => !still.matches && !document.hidden;
 /* ---------- Where the table stands ---------- */
 
 let place = placeNamed(localStorage.getItem("place"));
+/** Dark lettering would be lost once the house lights go down for a show. */
+function setInk() { document.documentElement.dataset.ink = discoOn || !lampOn ? "light" : place.ink; }
 let going = Promise.resolve();
 
 function dressPage() {
   document.documentElement.dataset.place = place.id;
-  document.documentElement.dataset.ink = place.ink;
+  setInk();
   document.documentElement.dataset.display = place.display;
   document.documentElement.style.setProperty("--accent", place.accent);
   sounds.setPlace(place.id);
   lights.accent = place.accent;
   document.querySelectorAll("#places button").forEach((card) => card.setAttribute("aria-pressed", card.dataset.place === place.id));
 }
-function dressStage() { stage?.dress({ ...place.live, look: place, lamp: place.lamp.light }); surprises?.setPlace(place); gear?.setPlace(place); }
+function dressStage() { stage?.dress({ ...place.live, look: place, lamp: place.lamp.light }); stage?.lightBy(`room/${place.folder}wide-light.webp`, place.live.above?.[0]); surprises?.setPlace(place); gear?.setPlace(place); disco?.dress(place); }
 
 /** Changes something in the photograph with the lights down, so nothing is seen to jump. */
 async function lightsDown(change) {
@@ -315,7 +353,7 @@ async function lightsDown(change) {
 
 let player = playerNamed(localStorage.getItem("player"));
 const about = () => ({
-  playing: Boolean(state.view?.isPlaying && !state.view.held), knock: lights.knock,
+  playing: sounding() || Boolean(state.view?.demo && state.view.isPlaying), knock: lights.knock,
   position: estimateProgress(state.view, state.receivedAt, Date.now()), duration: state.view?.durationMs || 0
 });
 function dressPlayer() {
@@ -360,6 +398,7 @@ function switchLamp(on = !lampOn) {
   lampOn = on;
   localStorage.setItem("lamp", on ? "on" : "off");
   showLamp();
+  setInk();
   if (!gear) return room?.setLamp(on ? 1 : 0);
   if (!canPerform()) return gear.setLamp(on, false);
   stage.alone(() => gear.setLamp(lampOn)); // whatever was last asked for, once the hand is free
@@ -666,7 +705,7 @@ function moodFromRoom() {
   if (!party) return;
   const { mood } = party.room;
   if (following()) goTo(mood.place);
-  if (mood.bpm) Object.assign(tempo, { bpm: mood.bpm, beatAt: mood.beatAt });
+  if (mood.bpm) Object.assign(tempo, { bpm: mood.bpm, beatAt: mood.beatAt, shared: true });
   showTempo();
 }
 
@@ -674,6 +713,7 @@ function moodFromRoom() {
 function shareDeck(always = false) {
   if (!party?.isDj) return;
   const { view } = state;
+  if (view?.open && !view.uri) return; // the record is on, but its first song isn't known yet
   const uri = view?.demo ? `demo:${((state.demo % 4) + 4) % 4}` : view?.uri;
   if (!view || !isSong(uri)) { if (sent && view && !isSong(uri)) toast("Friends can't hear this one: it's only on your device."); if (sent) party.setDeck(null); sent = null; return; }
   const at = party.now() + (view.held ? 9000 : 0); // well after the hand should be done; the true moment follows
@@ -702,14 +742,18 @@ async function keepUp({ now = false } = {}) {
     holdDemo();
     return render();
   }
-  if (!spotify.isConnected()) {
-    state.view = { id: deck.uri, uri: "", strange: true, title: "A record is playing", artist: `${djName()} put it on. Connect Spotify to hear it too.`, mainArtist: "", album: "", year: "", artwork: "", durationMs: deck.duration, progressMs: deckPosition(deck, clock), isPlaying: deck.playing };
+  if (!full() && blocked) {
+    state.view = { id: deck.uri, uri: "", strange: true, title: "A record is playing", artist: `${djName()} put it on, but Spotify's player is blocked in this browser.`, mainArtist: "", album: "", year: "", artwork: "", durationMs: deck.duration, progressMs: deckPosition(deck, clock), isPlaying: deck.playing };
     state.receivedAt = Date.now();
     return render();
   }
   const mine = state.view?.here ? { uri: state.view.uri, linked: state.view.linked, playing: state.view.isPlaying, position: estimateProgress(state.view, state.receivedAt, Date.now()) } : null;
   const todo = follow(deck, mine, { now: clock, asked: mine && asked.got === mine.uri ? asked.uri : undefined });
   if (!todo) return;
+  // A preview can't be lined up with the whole song, so it's only started and stopped along with it.
+  const clip = Boolean(state.view?.clip && deck.duration > state.view.durationMs + 2000);
+  if (clip && (todo.do === "seek" || (todo.do === "resume" && web?.ended))) return;
+  if (web?.open && state.view?.pending && state.view.isPlaying && todo.do !== "play") return; // it's still loading
   if (todo.do === "play") {
     if (asked.uri === todo.uri && Date.now() - askedAt < 8000) return; // it's on its way
     asked = { uri: todo.uri, got: "" };
@@ -721,7 +765,7 @@ async function keepUp({ now = false } = {}) {
   corrected = Date.now();
   try {
     if (todo.do === "pause") return await web.pause();
-    if (todo.do === "seek" || Math.abs(mine.position - todo.position) > 900) await web.seek(Math.round(todo.position + 120)); // a seek takes a moment
+    if (!clip && (todo.do === "seek" || Math.abs(mine.position - todo.position) > 900)) await web.seek(Math.round(todo.position + 120)); // a seek takes a moment
     if (todo.do === "resume") await web.resume();
   } catch (error) { report(error); }
 }
@@ -736,15 +780,14 @@ function playNextAsked() {
 function playAsked(uri) {
   chosen = uri;
   party?.drop(uri);
-  if (uri.startsWith("demo:")) return spotify.isConnected() ? toast("That one is only for show.") : showDemo(Number(uri.slice(5)));
-  if (!spotify.isConnected()) return toast("Connect Spotify to play what friends ask for.");
+  if (uri.startsWith("demo:")) return full() ? toast("That one is only for show.") : showDemo(Number(uri.slice(5)));
   hush();
   here((player) => player.playSongs([uri]));
 }
 const songs = new Map();
 function songOf(uri) {
   if (uri.startsWith("demo:")) { const { title, artist, artwork } = demoView(Number(uri.slice(5))); return Promise.resolve({ title, by: artist, picture: artwork }); }
-  if (!spotify.isConnected()) return null;
+  if (!full()) return shelf.look(uri).then(({ title, thumb }) => ({ title, by: "On Spotify", picture: thumb }));
   if (!songs.has(uri)) songs.set(uri, library.song(uri).catch((error) => { songs.delete(uri); throw error; }));
   return songs.get(uri);
 }
@@ -761,30 +804,50 @@ async function openRoom() {
         stage?.setView(view);
         surprises?.setView(view);
         gear?.setView(view);
+        disco?.setView(view);
+        photo?.setView(view);
         const [lampX, lampY] = toScreen(view.lamp), reach = toScreen([layout === "tall" ? 0.11 : 0.062, 0])[0] - toScreen([0, 0])[0];
         Object.assign($("lamp-switch").style, { left: `${lampX - reach / 2}px`, top: `${lampY - reach * 0.8}px`, width: `${reach}px`, height: `${reach * 1.9}px` });
         const [left, top] = toScreen(geometry.sleeve[0]);
-        const right = layout === "tall" ? $("stage").clientWidth - 24 : toScreen([0.47, 0])[0];
+        const sleeveRight = toScreen(geometry.sleeve[1])[0], middle = (left + sleeveRight) / 2;
         const style = $("stage").style;
-        const x = Math.max(24, left);
-        style.setProperty("--sleeve-x", `${x}px`);
+        style.setProperty("--sleeve-x", `${middle}px`);
         style.setProperty("--sleeve-y", `${top}px`);
-        style.setProperty("--now-width", `${right - x}px`);
         const [recordLeft, recordTop] = toScreen(geometry.record[0]);
         const recordRight = toScreen(geometry.record[1])[0];
         style.setProperty("--record-x", `${(recordLeft + recordRight) / 2}px`);
         style.setProperty("--record-y", `${recordTop}px`);
+        // Lyrics go on the wall above whatever is playing
+        const above = layout === "tall" ? null : { radio: [0.549, 0.462], stereo: [0.563, 0.460], laptop: [0.558, 0.428] }[player];
+        if (layout === "tall" && player !== "turntable") style.setProperty("--record-y", `${$("stage").clientHeight - 146 - Math.min(52, Math.max(28, innerHeight * 0.05))}px`); // no wall there: they go below it
+        if (above) { const [x, y] = toScreen(above); style.setProperty("--record-x", `${x}px`); style.setProperty("--record-y", `${y}px`); }
         style.setProperty("--lyrics-width", `${(recordRight - recordLeft) * (layout === "tall" ? 1.5 : 1.35)}px`);
         const at = place.id === "home" ? [0.490, 0.194, 0.722, 0.450] : [0.472, 0.158, 0.738, 0.452]; // at home another picture hangs just above
-        const [screenLeft, screenTop] = toScreen(at.slice(0, 2)), [screenRight, screenBottom] = toScreen(at.slice(2));
+        // Another player is taller: the display stands behind the middle of it, its foot out of sight
+        const behind = layout === "tall" ? null : { radio: [0.549, 0.462], stereo: [0.563, 0.460] }[player];
+        if (behind) { const shift = behind[0] - (at[0] + at[2]) / 2; at[0] += shift; at[2] += shift; }
+        let [screenLeft, screenTop] = toScreen(at.slice(0, 2)), [screenRight, screenBottom] = toScreen(at.slice(2));
+        // Its frame is a tenth wider all round. It fits under the buttons and above the player.
+        const RIM_ = 0.085, tall = screenBottom - screenTop, lid = Math.max(screenTop - tall * RIM_, 80), floor = behind ? toScreen([0, behind[1]])[1] : screenBottom + tall * RIM_;
+        const fit = Math.min(1, (floor - lid) / (tall * (1 + 2 * RIM_))), inset = (screenRight - screenLeft) * (1 - fit) / 2;
+        screenLeft += inset; screenRight -= inset;
+        screenTop = Math.max(lid + tall * fit * RIM_, behind ? floor - tall * fit * (1 + RIM_) : 0); screenBottom = screenTop + tall * fit;
+        style.setProperty("--screen-hide", `${behind ? Math.max(0, screenTop + (screenBottom - screenTop) * 1.58 - floor) : 0}px`);
         for (const [name, value] of Object.entries({ left: screenLeft, top: screenTop, width: screenRight - screenLeft, height: screenBottom - screenTop, foot: toScreen([0, 0.572])[1] })) style.setProperty(`--screen-${name}`, `${value}px`);
         fitScreen(layout, screenTop, screenRight - screenLeft);
+        const right = layout === "tall" ? $("stage").clientWidth - 14 : $("screen").hidden ? toScreen([0.465, 0])[0] : screenLeft - tall * fit * RIM_ - 22;
+        style.setProperty("--now-width", `${2 * Math.min(middle - 14, right - middle)}px`);
+        style.setProperty("--title-space", top - Math.min(34, Math.max(16, innerHeight * 0.03)) - 74);
+        fitTitle();
+        const corners = geometry.sleeve.map(toScreen), xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
+        Object.assign($("cover-button").style, { left: `${Math.min(...xs)}px`, top: `${Math.min(...ys)}px`, width: `${Math.max(...xs) - Math.min(...xs)}px`, height: `${Math.max(...ys) - Math.min(...ys)}px` });
         // In the tall photograph the lyrics go on the front of the ledge, from its top edge to the record.
         if (layout === "tall") style.setProperty("--ledge-size", `${Math.min(30, (recordTop - toScreen([0, 0.526])[1]) / 2.9)}px`);
         lyrics.index = null; // Lines may wrap differently at the new size.
         drawLyrics();
       }
     });
+    room.setLofi(lofiOn);
     changeRecord = createChanger({ room, stage: () => stage, machine: () => gear?.machine, canPerform, onDown: needleDown, sound: (name) => sounds.play(name) });
     room.setLamp(lampOn ? 1 : 0);
     room.setWeather(weatherOn);
@@ -821,20 +884,24 @@ function showSignedOut() {
   showConnection();
 }
 
-/** locked: signed in, but Spotify turns this account away until it's on the app's list. */
-function setLocked(locked) {
-  if (locked === Boolean(state.locked)) return;
-  state.locked = locked;
-  if (locked) { web?.stop(); web = null; }
+/** Whether this account can use the page's own player and its library. Everyone else has Spotify's player card. */
+const full = () => spotify.isConnected() && !state.locked && !state.basic;
+/** locked: Spotify keeps this account's library from the site. basic: no Premium, or a browser that can't. Either way, music still plays. */
+function setAccess(change) {
+  const before = full();
+  Object.assign(state, change);
+  if (before === full()) return;
+  if (web?.open !== !full()) { web?.stop(); web = null; if (state.view?.here) state.view = null; }
+  crate.clear();
   render();
   showConnection();
-  if (!locked) startWebPlayer();
+  startWebPlayer();
 }
 
 async function poll() {
   clearTimeout(pollTimer);
   if (!spotify.isConnected()) {
-    if (state.view && !state.view.demo) showSignedOut();
+    if (state.view && !state.view.demo && !state.view.open) showSignedOut();
     return;
   }
   if (state.view?.here || (following() && !steppedOut)) return; // The player in this page reports for itself.
@@ -844,13 +911,13 @@ async function poll() {
     const data = await spotify.api("/me/player/currently-playing");
     if (mine !== generation) return;
     lastError = "";
-    setLocked(false);
+    setAccess({ locked: false });
     state.view = toView(data);
     state.receivedAt = Date.now();
     render();
   } catch (error) {
     if (mine !== generation) return;
-    if (error.reason === "NOT_LISTED") setLocked(true); else report(error);
+    if (error.reason === "NOT_LISTED") setAccess({ locked: true }); else report(error);
     if (error.status === 429) retryAfter = error.retryAfter || 10;
     if (error.status === 403) retryAfter = 60;
   }
@@ -861,49 +928,72 @@ async function poll() {
 
 /* ---------- Playing in this page ---------- */
 
-let web = null;
+let web = null; // the page's own player, or Spotify's card: whichever this visitor can use
+let blocked = false; // the card couldn't load at all
 let volume = Math.min(1, Math.max(0, Number(localStorage.getItem("volume") ?? 0.7) || 0));
 
 function startWebPlayer() {
-  if (web || state.locked || !spotify.isConnected()) return;
+  if (web) return;
+  if (!full()) {
+    web = createOpenPlayer({
+      mount: $("card"), look: shelf.look, onState: heard,
+      onProblem: (words) => { openCrate(); toast(words); },
+      onEnd: () => { if (!following() && !playNextAsked()) playBeside(1); }
+    });
+    return;
+  }
   web = createWebPlayer({
     spotify, volume,
     onReady: () => {},
     onProblem: toast,
-    onState(player) {
-      let view = viewFromPlayer(player);
-      if (!view && !state.view?.here) return;
-      if (view) {
-        const record = recordKey(view), fresh = record !== lastRecord;
-        lastRecord = record;
-        if (asked && !asked.got && Date.now() - askedAt < 8000 && fresh) asked.got = view.uri;
-        if (fresh && chosen !== view.uri && lastRecord && view.isPlaying && state.view?.here && playNextAsked()) return; // the Jam has other ideas
-        if (fresh) chosen = "";
-        if (view.isPlaying && canHold() && (fresh || (hold.on && record === hold.key))) { if (fresh || !hold.on) holdFor(view); else if (!hold.ending) web.pause(); }
-        // Its own list ran out: carry on with what friends have asked for.
-        if (!fresh && !hold.on && !view.isPlaying && view.progressMs === 0 && state.view?.isPlaying && playNextAsked()) return;
-        if (hold.on && record === hold.key) view = { ...view, held: true, progressMs: 0, isPlaying: hold.resume };
-      } else lastRecord = "";
-      generation++; // Whatever a poll was about to say is out of date.
-      clearTimeout(pollTimer);
-      state.view = view;
-      state.receivedAt = Date.now();
-      render();
-      if (view) keepUp();
-      if (!view) pollTimer = setTimeout(poll, 800); // It moved to another device; follow it there.
-    }
+    onUnable: () => setAccess({ basic: true }), // no Premium: Spotify's card plays instead
+    onState: (player) => heard(viewFromPlayer(player))
   });
   web.start();
 }
 
+let toldClip = false;
+/** What the player here says is on, or null once the music has moved elsewhere. */
+function heard(view) {
+  if (!view && !state.view?.here) return;
+  if (view) {
+    const record = recordKey(view), fresh = record !== lastRecord;
+    lastRecord = record;
+    if (asked && !asked.got && Date.now() - askedAt < 8000 && fresh) asked.got = view.uri;
+    if (fresh && chosen !== view.uri && lastRecord && view.isPlaying && state.view?.here && !view.pending && playNextAsked()) return; // the Jam has other ideas
+    if (fresh) chosen = "";
+    if (view.isPlaying && canHold() && (fresh || (hold.on && record === hold.key))) { if (fresh || !hold.on) holdFor(view); else if (!hold.ending) web.pause(); }
+    // Its own list ran out: carry on with what friends have asked for.
+    if (!fresh && !hold.on && !view.isPlaying && view.progressMs === 0 && state.view?.isPlaying && playNextAsked()) return;
+    if (hold.on && record === hold.key) view = { ...view, held: true, progressMs: 0, isPlaying: hold.resume };
+    if (view.clip && !toldClip) { toldClip = true; toast("This is a preview. Log in at open.spotify.com in this browser to hear whole songs."); }
+  } else lastRecord = "";
+  generation++; // Whatever a poll was about to say is out of date.
+  clearTimeout(pollTimer);
+  state.view = view;
+  state.receivedAt = Date.now();
+  render();
+  showConnection();
+  if (view) keepUp();
+  if (!view) pollTimer = setTimeout(poll, 800); // It moved to another device; follow it there.
+}
+
+/** The record before or after this one on the open shelf. */
+function playBeside(step) {
+  const uri = shelf.beside(web?.record || "", step);
+  hush();
+  return here((player) => player.playRecord(uri));
+}
+
 /** Runs something on the player here, with any trouble shown to the listener. */
 async function here(action) {
-  if (state.locked) { openDrawer("settings-drawer"); return false; }
   if (!web) startWebPlayer();
-  web.unlock();
-  try { await action(web); return true; } catch (error) {
+  const player = web;
+  player.unlock();
+  try { await action(player); blocked = false; return true; } catch (error) {
     toast(errorMessage(error));
-    if (!spotify.isConnected()) showSignedOut();
+    if (player.open) { blocked = /could not load/.test(error.message); if (blocked && !following()) showDemo(state.demo); }
+    else if (!spotify.isConnected()) showSignedOut();
     return false;
   }
 }
@@ -915,14 +1005,14 @@ async function resumeHere() {
       if (error.status !== 404) throw error;
       return openCrate();
     }
-    setTimeout(() => { if (spotify.isConnected() && !state.view) { toast("Choose a record to play."); openCrate(); } }, 4000);
+    setTimeout(() => { if (full() && !state.view) { toast("Choose a record to play."); openCrate(); } }, 4000);
   });
 }
 
 async function playFromCrate({ record, song, songs }) {
   const one = song || songs?.[0];
   if (party && (following() || (party.room.jam && state.view?.isPlaying))) {
-    if (!one) return toast("Open the record and pick one song.");
+    if (!one) return toast(full() ? "Open the record and pick one song." : "In a room, ask for one song: paste its link here.");
     party.ask(one);
     return toast(party.room.jam ? "Added. Friends can vote for it." : `Asked ${djName()} for it.`);
   }
@@ -983,7 +1073,7 @@ function pressPlay() {
 }
 function togglePlayback() {
   if (following()) {
-    if (state.view?.strange) return connect();
+    if (state.view?.strange) return toast("Allow open.spotify.com in your content blocker, then reload.");
     if (state.view?.isPlaying && !steppedOut) {
       steppedOut = true;
       toast("Paused for you only. Press play to catch up.");
@@ -999,11 +1089,8 @@ function togglePlayback() {
     if (!party.room.deck) toast(`Waiting for ${djName()} to put something on.`);
     return keepUp({ now: true });
   }
-  if (!spotify.isConnected()) {
-    if (!state.view) {
-      toast("Just spinning for show. Connect Spotify to hear your music.");
-      return showDemo(state.demo);
-    }
+  if (!full() && !state.view) return playBeside(0);
+  if (state.view?.demo) {
     state.view = { ...state.view, progressMs: estimateProgress(state.view, state.receivedAt, Date.now()), isPlaying: !state.view.isPlaying };
     state.receivedAt = Date.now();
     return render();
@@ -1043,7 +1130,8 @@ function skip(direction) {
   gear?.aim(direction);
   if (following()) return party.room.jam && direction === "next" ? party.skip() : toast(party.room.jam ? "In a Jam, you can only skip ahead." : `${djName()} chooses the records. Ask for one from Records.`);
   if (direction === "next" && playNextAsked()) return;
-  if (!spotify.isConnected()) return showDemo(state.demo + (direction === "next" ? 1 : -1));
+  if (state.view?.demo) return showDemo(state.demo + (direction === "next" ? 1 : -1));
+  if (!full()) return playBeside(direction === "next" ? 1 : -1);
   if (state.view?.here) { hush(); return here((player) => player[direction]()); }
   command(`/me/player/${direction}`, "POST");
 }
@@ -1071,14 +1159,13 @@ function closeDrawers() {
   openedFrom = null;
 }
 function openCrate() {
-  if (!spotify.isConnected()) return connect();
   openDrawer("crate");
   crate.open();
   if (matchMedia("(pointer: fine)").matches) $("crate-search").focus();
 }
 
 const library = createLibrary((path) => spotify.api(path));
-const crate = createCrate({ root: $("crate"), library, onPlay: playFromCrate });
+const crate = createCrate({ root: $("crate"), library, shelf, isOpen: () => !full(), onPlay: playFromCrate });
 
 const panel = createPartyPanel({
   root: $("together"),
@@ -1183,13 +1270,39 @@ function showScreen() {
 /* ---------- Rhythm ---------- */
 
 const tempo = (() => { try { return { bpm: 0, beatAt: 0, ...JSON.parse(localStorage.getItem("tempo")) }; } catch { return { bpm: 0, beatAt: 0 }; } })();
+const roomTime = () => (party ? party.now() : Date.now());
+/** Whether a song can really be heard: not one that's paused, still loading, or only pretended. */
+function sounding() { const { view } = state; return Boolean(view?.isPlaying && !view.held && !view.demo && !view.silent); }
+const facts = createFacts({ storage: localStorage, fetch: (...args) => fetch(...args), look: lookAt, api: () => (full() ? (path) => spotify.api(path) : null) });
+let songBeat = { key: "", beat: null };
+/** The beat of what's playing: tapped for this song, or measured from it, or set by the DJ. Null if nobody knows. */
+function beatNow() {
+  const { view } = state, now = roomTime();
+  if (!view) return null;
+  if (tempo.bpm && (tempo.for === keyOf(view) || (party && tempo.shared))) return tempo;
+  const { key, beat } = songBeat;
+  if (!beat || key !== keyOf(view)) return null;
+  if (!beat.beats || view.clip) return { bpm: beat.bpm, beatAt: 0 };
+  return beatIn(beat.beats, estimateProgress(view, state.receivedAt, Date.now()) / 1000, now);
+}
+const keyOf = (view) => view?.uri || view?.id || view?.title || "";
+/** Finds the beat of each new song. */
+function learnBeat() {
+  const { view } = state, key = keyOf(view);
+  if (!view || view.demo || songBeat.key === key || !(view.uri || "").startsWith("spotify:track:") || (view.open && !view.cover)) return;
+  songBeat = { key, beat: null };
+  setTimeout(() => { // only for a song that stays on: skipping through a record asks nobody
+    if (songBeat.key === key) facts.about(view, (found) => { if (songBeat.key === key && found.beat && !songBeat.beat) { songBeat.beat = found.beat; showTempo(); } });
+  }, 2500);
+  showTempo();
+}
 const lights = createLights({
   canvas: $("graph"), room: () => room, still: () => still.matches,
-  now: () => (party ? party.now() : Date.now()), tempo: () => tempo,
-  playing: () => Boolean(state.view?.isPlaying && !state.view.held)
+  now: roomTime, tempo: beatNow,
+  playing: sounding, band: (at) => sounds?.hear?.(at) || null
 });
 // Without its sounds the room is only quieter, so nothing else waits on them.
-const sounds = await import("./sounds.js").then((all) => all.createSounds({ storage: localStorage })).catch((error) => {
+sounds = await import("./sounds.js").then((all) => all.createSounds({ storage: localStorage })).catch((error) => {
   console.warn("No sounds:", error);
   return new Proxy({}, { get: (_, name) => (name === "then" ? undefined : () => {}) });
 });
@@ -1198,16 +1311,52 @@ function hearRoom() {
   const { view } = state, spotifyOn = Boolean(view && !view.demo && !view.strange && view.isPlaying && !view.held);
   sounds.setAllowed(!spotifyOn);
   sounds.setRunning(Boolean(view?.isPlaying && !view.held));
+  setBand();
+  learnBeat();
+  retell?.();
 }
-const wantsShow = () => { const kept = localStorage.getItem("dj-lights"); return kept ? kept === "on" : Boolean(party && !party.room.jam); };
-function showDj() { const on = wantsShow(); $("dj-on").checked = on; lights.show = on; sounds.setBass(on); }
+// The coloured beams belong to Disco: with it off the room is only itself.
+const wantsShow = () => localStorage.getItem("dj-lights") !== "off";
+function showDj() { $("dj-on").checked = wantsShow(); $("dj-on").disabled = !discoOn; lights.show = discoOn && wantsShow(); setInk(); }
+/** A mirror ball comes down, its lights go round, and between songs a rock band plays. */
+function switchDisco(on = !discoOn) {
+  discoOn = on;
+  setInk();
+  $("disco-on").checked = on;
+  $("disco-toggle").setAttribute("aria-pressed", on);
+  sounds.unlock();
+  if (on && lofiOn) switchLofi(false);
+  showDj();
+  setBand();
+  disco?.set(on, canPerform());
+}
+/** The room's own band plays only while no song is chosen: a paused song is silence. */
+function setBand() {
+  const { view } = state, free = !view || view.demo || view.strange, kind = free ? (discoOn ? "rock" : lofiOn ? "lofi" : null) : null;
+  sounds.setBand(kind, { now: roomTime, tempo: () => tempo });
+}
+/** Warm, soft and slow. */
+function switchLofi(on = !lofiOn, asked = false) {
+  lofiOn = on;
+  if (on && discoOn) switchDisco(false);
+  localStorage.setItem("lofi", on ? "on" : "off");
+  document.documentElement.dataset.mood = on ? "lofi" : "";
+  $("lofi-on").checked = on;
+  $("lofi-toggle").setAttribute("aria-pressed", on);
+  lights.calm = on;
+  room?.setLofi(on);
+  if (stage) stage.pace = on ? 0.72 : 1;
+  sounds.unlock();
+  setBand();
+  if (on && asked && web?.record !== LOFI) toast(state.view && !state.view.demo ? "Lofi is on. This song stays as it is, because Spotify doesn't let a site change its music." : "Lofi is on.", { label: "Play lofi beats", run: () => playFromCrate({ record: LOFI }) });
+}
 let weatherOn = true;
 const setting = (id, key, apply) => {
   $(id).checked = localStorage.getItem(key) !== "off";
   $(id).addEventListener("change", () => { localStorage.setItem(key, $(id).checked ? "on" : "off"); apply($(id).checked); });
   apply($(id).checked);
 };
-function showTempo() { $("tempo").textContent = lights.listening ? "Listening" : `${tempo.bpm || RESTING} beats a minute`; }
+function showTempo() { const beat = beatNow(); $("tempo").textContent = lights.listening ? "Listening" : beat ? `${Math.round(beat.bpm)} beats a minute` : "Beat not known yet"; }
 function tapBeat() {
   $("tap").classList.remove("hit");
   void $("tap").offsetWidth; // so the little knock can start again
@@ -1215,18 +1364,23 @@ function tapBeat() {
   if (following()) return toast(`${djName()} sets the beat for everyone.`);
   const found = lights.tap();
   if (!found) { $("tempo").textContent = "Keep tapping…"; return; }
-  Object.assign(tempo, found);
+  Object.assign(tempo, found, { for: keyOf(state.view), shared: Boolean(party) });
   localStorage.setItem("tempo", JSON.stringify(tempo));
   party?.setMood(tempo);
   showTempo();
 }
-async function toggleEar() {
-  const on = !lights.listening;
-  try { await lights.listen(on); } catch {
-    toast("The microphone is off for this page. Allow it in your browser to use this.");
+async function toggleEar(from) {
+  try { await lights.listen(lights.source === from ? "" : from, showEar); } catch {
+    toast(from === "tab" ? "No sound was shared. Choose this tab, and leave its sound switched on." : "The microphone is off for this page. Allow it in your browser to use this.");
   }
-  $("ear").setAttribute("aria-pressed", lights.listening);
-  $("ear").textContent = lights.listening ? "Stop listening" : "Listen with the microphone";
+  showEar();
+}
+function showEar() {
+  for (const [id, from, words] of [["ear", "microphone", "Listen with the microphone"], ["ear-tab", "tab", "Follow the real sound"]]) {
+    const on = lights.source === from;
+    $(id).setAttribute("aria-pressed", on);
+    $(id).textContent = on ? "Stop listening" : words;
+  }
   $("tap").disabled = lights.listening;
   showTempo();
 }
@@ -1255,30 +1409,13 @@ for (const each of PLAYERS) {
 
 async function connect() {
   if (!config.spotifyClientId) {
-    toast("This copy of the room has no Spotify Client ID yet. The README has the steps.");
-    openDrawer("settings-drawer");
-    return;
+    return toast("This copy of the room can't connect accounts. Everything still plays.");
   }
   location.href = await spotify.loginUrl();
 }
 
-/** Anyone with Premium can use a free Spotify app of their own, and so needn't be on anybody's list. */
-function useOwnApp(event) {
-  event.preventDefault();
-  const id = $("own-app").value.trim().toLowerCase();
-  if (!/^[0-9a-f]{32}$/.test(id)) { $("own-app-problem").textContent = "A Client ID is 32 letters and numbers. Copy it from your app's page. Don't paste the client secret."; return; }
-  spotify.signOut();
-  localStorage.setItem("own-client-id", id);
-  location.reload();
-}
-function useSiteApp() {
-  spotify.signOut();
-  localStorage.removeItem("own-client-id");
-  location.reload();
-}
-
 function disconnect() {
-  state.locked = false;
+  state.locked = state.basic = false;
   spotify.signOut();
   showSignedOut();
   toast("Disconnected. Spotify is no longer linked to this browser.");
@@ -1311,7 +1448,6 @@ $("seek").addEventListener("blur", () => { state.scrubbing = false; });
 
 $("lyrics-toggle").addEventListener("click", toggleLyrics);
 $("lyrics-toggle").setAttribute("aria-pressed", lyrics.on);
-$("spotify-connect").addEventListener("click", connect);
 $("spotify-connect-drawer").addEventListener("click", connect);
 $("spotify-disconnect").addEventListener("click", disconnect);
 $("crate-toggle").addEventListener("click", openCrate);
@@ -1329,11 +1465,6 @@ $("volume").addEventListener("input", () => {
 $("surprises-toggle").checked = surprisesOn();
 $("surprises-toggle").addEventListener("change", toggleSurprises);
 $("together-toggle").addEventListener("click", () => ($("together").inert ? openTogether() : closeDrawers()));
-$("get-in").addEventListener("click", () => openDrawer("settings-drawer"));
-$("own-app-form").addEventListener("submit", useOwnApp);
-$("own-app-reset").addEventListener("click", useSiteApp);
-$("own-app").value = ownId;
-$("own-app-address").textContent = config.spotifyRedirectUri;
 $("role").addEventListener("click", openTogether);
 $("places-toggle").addEventListener("click", () => openDrawer("places-drawer"));
 setting("lights-on", "lights", (on) => { lights.lights = on; });
@@ -1352,28 +1483,71 @@ sounds.setRain?.($("rain-on").checked);
 $("friends-toggle").addEventListener("click", () => { openDrawer("friends-drawer"); friendsPanel.change(); });
 $("lamp-on").addEventListener("change", () => switchLamp($("lamp-on").checked));
 $("lamp-switch").addEventListener("click", () => switchLamp());
+
+/* ---------- The cover, picked up and turned over ---------- */
+
+function turnCover() {
+  let view = state.view;
+  let details = detailsOf(view), read = false;
+  const say = () => { $("held-words").textContent = [details.title, details.artist, ...details.rows.map((row) => row.join(": "))].join(". "); };
+  if (!details) return;
+  if (!stage || !photo) return toast([details.title, details.artist].filter(Boolean).join(", "));
+  if (photo.held || turning) return;
+  turning = true;
+  const tell = (found) => { details = detailsOf(view, found); photo.reprint(details); if (read) say(); };
+  const ask = () => { const mine = view; if (!view.open || view.uri) facts.about(view, (found) => { if (view === mine) tell(found); }); };
+  ask();
+  retell = () => { // the song's name can come after its record, and the next song while this is held up
+    if (!state.view || keyOf(state.view) === keyOf(view)) return;
+    view = state.view;
+    tell({});
+    ask();
+  };
+  const root = $("stage"), down = () => { if (root.classList.contains("holding")) root.classList.replace("holding", "returning"); $("held").hidden = true; };
+  stage.alone(() => (root.classList.add("holding"), photo).show(details, {
+    smooth: canPerform(),
+    onTurned() {
+      $("held").hidden = false;
+      read = true;
+      say();
+      $("held-back").focus({ preventScroll: true });
+    },
+    onBack: down
+  })).catch((error) => console.error(error)).finally(() => { turning = false; retell = null; down(); root.classList.remove("returning"); if (document.activeElement === document.body) $("cover-button").focus({ preventScroll: true }); });
+}
+$("cover-button").addEventListener("click", turnCover);
+$("held").addEventListener("click", (event) => { if (!event.target.closest("a")) photo?.putBack(); });
+document.fonts?.ready.then(fitTitle);
 $("dj-on").addEventListener("change", () => { localStorage.setItem("dj-lights", $("dj-on").checked ? "on" : "off"); showDj(); });
+$("lofi-on").addEventListener("change", () => switchLofi($("lofi-on").checked, true));
+$("lofi-toggle").addEventListener("click", () => switchLofi(!lofiOn, true));
+$("ear-tab").hidden = $("ear-tab-note").hidden = !(navigator.mediaDevices?.getDisplayMedia && "chrome" in window && !matchMedia("(pointer: coarse)").matches);
+$("ear-tab").addEventListener("click", () => toggleEar("tab"));
+$("disco-on").addEventListener("change", () => switchDisco($("disco-on").checked));
+$("disco-toggle").addEventListener("click", () => switchDisco());
 $("ears-on").addEventListener("change", () => switchEars($("ears-on").checked));
 $("ears-toggle").addEventListener("click", () => switchEars());
 $("immerse").addEventListener("click", () => immerse());
 $("immerse-drawer").addEventListener("click", () => immerse());
 for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => sounds.unlock(), { passive: true });
 $("tap").addEventListener("click", tapBeat);
-$("ear").addEventListener("click", toggleEar);
+$("ear").addEventListener("click", () => toggleEar("microphone"));
 $("lyrics-switch").addEventListener("change", toggleLyrics);
 $("lyrics-switch").checked = lyrics.on;
 $("settings-toggle").addEventListener("click", () => openDrawer("settings-drawer"));
 document.querySelectorAll(".drawer-close").forEach((button) => button.addEventListener("click", closeDrawers));
 $("drawer-backdrop").addEventListener("click", closeDrawers);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") return closeDrawers();
-  if (event.target.closest("input, button, a, textarea") || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === "Escape") { photo?.putBack(); return closeDrawers(); }
+  if (event.target.closest?.("input, button, a, textarea") || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === " ") { event.preventDefault(); pressPlay(); }
   if (event.key === "ArrowRight") skip("next");
   if (event.key === "ArrowLeft") skip("previous");
   if (event.key.toLowerCase() === "b") tapBeat();
   if (event.key.toLowerCase() === "l") switchLamp();
   if (event.key.toLowerCase() === "e") switchEars();
+  if (event.key.toLowerCase() === "d") switchDisco();
+  if (event.key.toLowerCase() === "o") switchLofi(!lofiOn, true);
   if (event.key.toLowerCase() === "f") immerse();
   if (event.key === "/") { event.preventDefault(); openCrate(); }
 });
@@ -1407,6 +1581,7 @@ dressPlayer();
 showLamp();
 showEars();
 showDj();
+if (localStorage.getItem("lofi") === "on") switchLofi(true);
 showTempo();
 showConnection();
 render();

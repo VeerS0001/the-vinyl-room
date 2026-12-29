@@ -1,5 +1,6 @@
-// The crate of records: search, playlists, liked songs and recent plays.
+// The crate of records: search, playlists, liked songs and recent plays. Without an account it holds the open shelf instead.
 import { errorMessage } from "./player.js";
+import { spotifyUri, kindOf } from "./shelf.js";
 
 const TABS = { playlists: "Playlists", liked: "Liked", recent: "Recent" };
 const EMPTY = {
@@ -15,7 +16,7 @@ function make(tag, className, text) {
   return node;
 }
 
-export function createCrate({ root, library, onPlay }) {
+export function createCrate({ root, library, shelf, isOpen = () => false, onPlay }) {
   const search = root.querySelector("#crate-search"), tabs = root.querySelector("#crate-tabs"), list = root.querySelector("#crate-list");
   let tab = "playlists", visit = 0, playing = "";
 
@@ -32,7 +33,7 @@ export function createCrate({ root, library, onPlay }) {
     const button = make("button", "entry");
     button.disabled = item.playable === false;
     const picture = item.picture ? make("img") : make("span", "no-cover");
-    if (item.picture) Object.assign(picture, { src: item.picture, alt: "", loading: "lazy", width: 48, height: 48 });
+    if (item.picture) Object.assign(picture, { src: item.thumb || item.picture, alt: "", loading: "lazy", width: 48, height: 48 });
     const words = make("span", "words");
     words.append(make("span", "title", item.title), make("span", "by", item.by));
     button.append(picture, words);
@@ -100,7 +101,33 @@ export function createCrate({ root, library, onPlay }) {
     };
   }
 
+  /** The open shelf: ready records, anything pasted, and a way to find more on Spotify. */
+  function showShelf() {
+    const words = search.value.trim(), uri = spotifyUri(words);
+    if (uri) return fill(() => shelf.add(uri), (found) => {
+      search.value = "";
+      showShelf();
+      play(found);
+    });
+    fill(() => Promise.all(shelf.uris().map((each) => shelf.look(each).catch(() => null))), (found) => {
+      if (/^https?:|^spotify:/i.test(words)) list.append(make("li", "note", "That isn't a link to a song, album or playlist on Spotify."));
+      else if (words) {
+        const line = make("li", "find"), link = make("a", "text-button", `Find “${words}” on Spotify`);
+        Object.assign(link, { href: `https://open.spotify.com/search/${encodeURIComponent(words)}`, target: "_blank", rel: "noopener" });
+        line.append(link, make("p", "small", "On Spotify, choose Share, then Copy link, and paste it above."));
+        list.append(line);
+      }
+      const known = found.filter(Boolean), match = known.filter((record) => record.title.toLowerCase().includes(words.toLowerCase()));
+      if (!known.length) return list.append(make("li", "note", "Couldn't reach Spotify. Check your connection."));
+      list.append(...match.map((record) => row({ ...record, picture: record.thumb }, () => play(record))));
+    });
+  }
+  const play = (record) => onPlay(["track", "episode"].includes(kindOf(record.uri)) ? { songs: [record.uri] } : { record: record.uri });
+
   function show() {
+    tabs.hidden = isOpen();
+    search.placeholder = isOpen() ? "Paste a Spotify link, or type a name" : "Songs, albums, playlists";
+    if (isOpen()) return showShelf();
     tabs.querySelectorAll(".tab").forEach((button) => button.setAttribute("aria-pressed", !search.value.trim() && button.dataset.tab === tab));
     const words = search.value.trim();
     if (words) return fill(() => library.search(words), ({ songs, albums, playlists }) => {
@@ -144,7 +171,7 @@ export function createCrate({ root, library, onPlay }) {
 
   return {
     /** Loads the current tab; called each time the crate is opened. */
-    open() { if (!list.children.length || tab === "recent" || list.querySelector(".note")) show(); },
+    open() { if (isOpen() || !list.children.length || tab === "recent" || list.querySelector(".note")) show(); },
     clear() { visit++; list.replaceChildren(); search.value = ""; },
     setPlaying(uri) { playing = uri || ""; mark(); }
   };

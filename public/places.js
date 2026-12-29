@@ -37,7 +37,7 @@ export const PLACES = [
   },
   {
     id: "cafe", name: "Corner café", folder: "cafe/", ink: "light", accent: "#f0c48a",
-    lamp: { glow: [1.0, 0.64, 0.32], light: ["#ffb26a", 40], touch: [0, -0.050, 0.022], way: "press" }, display: "tablet", scenery: "bulbs", pressing: "swirl", swirl: [1.9, 2.1, 2.2], glow: [[0.75, 0.40, 0.16], [0.85, 0.46, 0.18]],
+    lamp: { glow: [1.0, 0.64, 0.32], light: ["#ffb26a", 40], touch: [0, -0.050, 0.022], way: "press" }, display: "tablet", scenery: "bulbs", pressing: "swirl", swirl: [1.9, 2.1, 2.2], glow: [[0.46, 0.25, 0.10], [0.52, 0.28, 0.11]],
     live: { sun: ["#ffd9b0", 1.3], above: ["#ffd3a2", 215], fill: ["#d8b48c", "#6b3a1c", 0.75], vinyl: "#7a4a2c", match: [1.222, 1.983, 1.848, 1] }
   }
 ];

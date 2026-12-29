@@ -56,10 +56,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* The song, lettered on the wall above its sleeve. app.js supplies the sleeve's position. */
 .now { position: absolute; z-index: 1; left: var(--sleeve-x, 12vw); bottom: calc(100% - var(--sleeve-y, 32vh) + clamp(16px, 3vh, 34px));
-  width: var(--now-width, 34vw); color: var(--letter); mix-blend-mode: multiply; transition: opacity .35s ease; }
+  width: var(--now-width, 34vw); transform: translateX(-50%); text-align: center; color: var(--letter); mix-blend-mode: multiply; transition: opacity .35s ease; }
 .now.changing { opacity: 0; }
-.now h1 { margin: 0 0 0 -.04em; font-family: var(--display); font-size: clamp(30px, min(4vw, 6.4vh), 68px); font-weight: 400; line-height: 1.06; letter-spacing: -.012em; text-wrap: balance;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; padding-bottom: .08em; }
+.now h1 { margin: 0; font-family: var(--display); font-size: clamp(26px, min(3vw, 5.2vh), 52px); font-weight: 400; line-height: 1.1; letter-spacing: -.008em; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; padding-bottom: .08em; }
 .now p { margin: .55em 0 0; font-size: clamp(15px, 1.15vw, 19px); font-weight: 500; line-height: 1.4;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
@@ -78,7 +78,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* What shows the cover: a print, a painting, a tablet or a screen, to suit the place. The hand and the record pass
    in front of it. Its frame is a photograph with a see-through middle, from scene/frames.py. */
 .screen { position: absolute; isolation: isolate; left: var(--screen-left); top: var(--screen-top); width: var(--screen-width); height: var(--screen-height); background: #0a0809; transition: opacity .45s ease, filter .6s ease; }
-.screen::before { content: ""; position: absolute; z-index: 2; left: -12.19%; top: -17%; width: 124.38%; height: 175%; pointer-events: none; background: center / 100% 100% no-repeat; filter: drop-shadow(0 .5vw .9vw rgb(8 3 1 / .42)); }
+.screen::before { content: ""; position: absolute; z-index: 2; left: -12.19%; top: -17%; width: 124.38%; height: 175%; pointer-events: none; clip-path: inset(-20% -20% var(--screen-hide, 0px)); background: center / 100% 100% no-repeat; filter: drop-shadow(0 .5vw .9vw rgb(8 3 1 / .42)); }
 [data-display="print"] .screen::before { background-image: url(room/displays/print.webp); }
 [data-display="frame"] .screen::before { background-image: url(room/displays/frame.webp); }
 [data-display="easel"] .screen::before { background-image: url(room/displays/easel.webp); }
@@ -99,12 +99,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 :is([data-display="tablet"], [data-display="tv"], [data-display="digital"]) .unlit .screen { filter: none; }
 .caption { display: none; }
 .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; filter: blur(1px); }
-.screen .art { position: absolute; left: 6%; top: 50%; height: 66%; aspect-ratio: 1; object-fit: contain; transform: translateY(-54%); opacity: 0; box-shadow: 0 8px 26px rgb(0 0 0 / .5); transition: opacity .7s ease; }
+.screen .art { position: absolute; left: 5%; top: 50%; height: 62%; aspect-ratio: 1; object-fit: contain; transform: translateY(-54%); opacity: 0; box-shadow: 0 8px 26px rgb(0 0 0 / .5); transition: opacity .7s ease; }
 .screen.lit img { opacity: 1; }
 .room:not(.sung) .screen .art { left: 50%; transform: translate(-50%, -54%); }
 /* Printed: the cover, and beside it the words */
-:is([data-display="print"], [data-display="frame"], [data-display="easel"]) .room .screen .art { left: 7%; height: 72%; transform: translateY(-50%); box-shadow: 0 1px 3px rgb(30 12 4 / .5); filter: saturate(.92) brightness(.9); mix-blend-mode: multiply; }
-:is([data-display="print"], [data-display="frame"], [data-display="easel"]) .room:not(.sung) .caption { position: absolute; left: 57%; right: 6%; top: 47%; transform: translateY(-50%); margin: 0; display: block; color: #2a150a; }
+:is([data-display="print"], [data-display="frame"], [data-display="easel"]) .room .screen .art { left: 7%; height: 66%; transform: translateY(-56%); box-shadow: 0 1px 3px rgb(30 12 4 / .5); filter: saturate(.92) brightness(.9); mix-blend-mode: multiply; }
+:is([data-display="print"], [data-display="frame"], [data-display="easel"]) .room:not(.sung) .caption { position: absolute; left: 57%; right: 6%; top: 47%; transform: translateY(-50%); margin: 0; display: block; color: #2a150a; text-align: center; }
 .caption b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font: 400 calc(var(--screen-width) * .058)/1.12 var(--display); text-wrap: balance; }
 .caption span { display: block; margin-top: .7em; font: 500 calc(var(--screen-width) * .026)/1.3 var(--sans); }
 :is([data-display="print"], [data-display="frame"], [data-display="easel"]) .screen-links a { color: #3a1d0e; text-shadow: none; }
@@ -115,10 +115,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .screen-links .watch { margin-left: auto; }
 .screen-links a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .watch-link { display: inline-block; padding: 9px 0; color: inherit; font-size: 14px; font-weight: 500; text-underline-offset: 4px; pointer-events: auto; }
+.watch-link + .watch-link { margin-left: 18px; }
 .watch-link[hidden], .screened .watch-link { display: none; }
-.screened { --size: calc(var(--screen-width) * .047); --lyrics-height: calc(var(--screen-height) * .62); }
-.room.screened .lyrics { left: calc(var(--screen-left) + var(--screen-width) * .45); bottom: auto; top: calc(var(--screen-top) + var(--screen-height) * .17); transform: none; width: calc(var(--screen-width) * .50);
-  color: #fff; font-family: var(--sans); font-weight: 600; text-align: left; mix-blend-mode: normal; text-shadow: 0 1px 10px rgb(0 0 0 / .55); }
+.screened { --size: calc(var(--screen-width) * .043); --lyrics-height: calc(var(--screen-height) * .62); }
+.room.screened .lyrics { left: calc(var(--screen-left) + var(--screen-width) * .48); bottom: auto; top: calc(var(--screen-top) + var(--screen-height) * .17); transform: none; width: calc(var(--screen-width) * .47);
+  color: #fff; font-family: var(--sans); font-weight: 600; text-align: center; mix-blend-mode: normal; text-shadow: 0 1px 10px rgb(0 0 0 / .55); }
 :is([data-display="print"], [data-display="frame"], [data-display="easel"]) .room.screened .lyrics { left: calc(var(--screen-left) + var(--screen-width) * .57); width: calc(var(--screen-width) * .39); color: #2a150a; font-family: var(--serif); font-weight: 400; text-shadow: none; }
 :is([data-display="print"], [data-display="frame"], [data-display="easel"]) .screened { --size: calc(var(--screen-width) * .040); }
 
@@ -211,9 +212,21 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .backdrop { position: fixed; inset: 0; z-index: 9; background: rgb(0 0 0 / .5); opacity: 0; pointer-events: none; transition: opacity .3s; }
 .backdrop.show { opacity: 1; pointer-events: auto; }
 
+/* Spotify's own player card, whole and unaltered, at the foot of the records */
+.card { flex: none; height: 80px; margin: 10px 28px max(18px, env(safe-area-inset-bottom)); }
+.card[hidden] { display: none; }
+.card iframe { display: block; border: 0; }
+.find .small { margin: 0 12px 16px; }
+#library-offer { margin-bottom: 26px; }
+.drawer p a { color: var(--accent); }
+.volume:has(input:disabled) { opacity: .45; }
+
 .toast { position: fixed; z-index: 20; top: calc(max(18px, env(safe-area-inset-top)) + 56px); left: 50%; width: max-content; max-width: min(420px, calc(100vw - 32px)); padding: 12px 20px;
   background: var(--cream); color: var(--ink); font-size: 15px; opacity: 0; pointer-events: none; transform: translate(-50%, -12px); transition: opacity .25s, transform .25s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast .text-button { display: block; min-height: 40px; margin-top: 10px; background: var(--ink); color: var(--cream); font-size: 14.5px; }
+.toast.show .text-button { pointer-events: auto; }
+body:has(.stage.holding) .toast { top: max(14px, env(safe-area-inset-top)); bottom: auto; }
 
 /* The rhythm graph stands on the table's near edge, just above the controls */
 #graph { position: absolute; z-index: 1; left: 50%; bottom: calc(max(clamp(14px, 2.8vh, 30px), env(safe-area-inset-bottom)) + 62px); transform: translateX(-50%);
@@ -222,6 +235,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* The lamp can be touched where it stands */
 .lamp-switch { position: absolute; border-radius: 40%; }
 .lamp-switch:focus-visible { outline-offset: -6px; }
+/* The cover can be picked up and turned over */
+.cover-button { position: absolute; cursor: pointer; transition: box-shadow .3s ease; }
+.cover-button[hidden] { display: none; }
+@media (hover: hover) { .cover-button:hover { box-shadow: 0 0 0 1px rgb(255 240 214 / .30), 0 10px 44px rgb(255 214 160 / .20); } }
+.unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.held { position: absolute; z-index: 1; inset: 0; cursor: pointer; }
+.held[hidden] { display: none; }
+.held > div { position: absolute; left: 50%; bottom: calc(max(clamp(14px, 2.8vh, 30px), env(safe-area-inset-bottom)) + 74px); transform: translateX(-50%); display: flex; gap: 10px; animation: arrive .3s ease; }
+.held .text-button { display: inline-flex; align-items: center; background: rgb(30 16 9 / .88); box-shadow: inset 0 0 0 1px rgb(243 226 199 / .30); text-decoration: none; }
+.held .text-button[hidden] { display: none; }
+.held .text-button:hover { background: rgb(60 32 18 / .92); }
+#room, .screen { transition-duration: .6s; }
+.room.holding #room { filter: brightness(.46) saturate(.9) blur(3px); }
+.room.holding .now, .room.holding .lyrics, .room.holding .screen, .room.holding #graph { opacity: 0; pointer-events: none; }
+.room.returning .now, .room.returning .lyrics { opacity: 0; }
+.room.holding .now a, .room.holding .cover-button, .room.holding .lamp-switch { pointer-events: none; }
+#graph { transition: opacity .45s ease; }
 
 /* Earphones in: the room draws back, on the side of each ear as it closes */
 @property --quiet-left { syntax: "<number>"; inherits: true; initial-value: 0; }
@@ -239,7 +269,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .ears-badge p { grid-column: 1 / -1; margin: 0; }
 .ear-dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid rgb(243 226 199 / .45); font: 600 13px/1 var(--sans); color: rgb(243 226 199 / .8); transition: background .5s ease, color .5s ease, border-color .5s ease; }
 .ear-dot.in { background: var(--accent); border-color: var(--accent); color: var(--ink); }
-#ears-toggle[aria-pressed="true"], #immerse[aria-pressed="true"] { color: var(--accent); }
+#ears-toggle[aria-pressed="true"], #disco-toggle[aria-pressed="true"], #lofi-toggle[aria-pressed="true"], #immerse[aria-pressed="true"] { color: var(--accent); }
 
 /* Filling the screen: the controls step back until they're wanted */
 .topbar, .transport, #graph, .now { transition: opacity .5s ease; }
@@ -284,10 +314,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #party-body { display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 0 -28px; padding: 0 28px; }
 #party-body:has(.lobby) { overflow-y: auto; padding-bottom: 28px; }
 .together .lead { margin: 14px 0 22px; color: var(--cream); font-size: 16.5px; line-height: 1.5; }
-.together label, .own-app label { display: block; margin: 0 0 7px; color: #d3bb99; font-size: 14px; font-weight: 500; }
-.together input, .own-app input { width: 100%; height: 46px; padding: 0 14px; border: 1px solid rgb(243 226 199 / .26); border-radius: 0; background: rgb(0 0 0 / .24); color: var(--cream); font: inherit; font-size: 16px; }
+.together label { display: block; margin: 0 0 7px; color: #d3bb99; font-size: 14px; font-weight: 500; }
+.together input { width: 100%; height: 46px; padding: 0 14px; border: 1px solid rgb(243 226 199 / .26); border-radius: 0; background: rgb(0 0 0 / .24); color: var(--cream); font: inherit; font-size: 16px; }
 .together input::placeholder { color: #9d8566; }
-.together input:focus, .own-app input:focus { outline: none; border-color: var(--accent); }
+.together input:focus { outline: none; border-color: var(--accent); }
 .lobby .wide { width: 100%; margin-top: 14px; }
 .lobby .quiet { margin-top: 10px; }
 .join { margin-top: 30px; padding-top: 24px; border-top: 1px solid rgb(243 226 199 / .14); }
@@ -347,14 +377,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .beside .drawer.open { box-shadow: none; }
 }
 
-.own-app { margin: 18px 0; padding: 4px 16px 10px; background: rgb(0 0 0 / .22); }
-.own-app summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--cream); font-weight: 500; }
-.own-app summary::before { content: "+"; width: 20px; color: var(--accent); font-size: 18px; }
-.own-app[open] summary::before { content: "–"; }
-.own-app ol { margin: 4px 0 16px; padding-left: 20px; color: #d3bb99; font-size: 14px; line-height: 1.55; }
-.own-app li { margin: 8px 0; }
-.own-app a { color: var(--accent); }
-.own-app code { display: block; margin-top: 5px; padding: 7px 10px; background: rgb(0 0 0 / .3); color: var(--cream); font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
 
 /* Browsers without WebGL: a still photograph and the plain cover */
 .room.flat { background: url("room/wide-dark.webp") 40% 50% / cover; }
@@ -362,12 +384,15 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 /* Matches pickLayout() in room-math.js */
 @media (max-aspect-ratio: 92/100) {
+  .held > div { bottom: calc(max(26px, env(safe-area-inset-bottom)) + 124px); }
+  .toast { top: auto; bottom: calc(max(26px, env(safe-area-inset-bottom)) + 128px); }
+  body:has(.drawer.open) .toast { top: calc(max(18px, env(safe-area-inset-top)) + 56px); bottom: auto; }
   .transport { flex-direction: column; gap: 12px; bottom: max(26px, env(safe-area-inset-bottom)); }
   .buttons { gap: clamp(6px, 3vw, 20px); }
   .volume { display: none; }
   .buttons .play { width: 64px; height: 64px; }
   .progress { flex: none; width: 100%; }
-  .now h1 { font-size: clamp(30px, min(9vw, 5vh), 58px); }
+  .now h1 { font-size: clamp(26px, min(7.4vw, 4.4vh), 48px); }
   #graph { bottom: calc(max(26px, env(safe-area-inset-bottom)) + 116px); height: clamp(28px, 5vh, 52px); }
   .bubbles { bottom: calc(max(26px, env(safe-area-inset-bottom)) + 180px); }
   /* Above the record here is the dark front of the ledge: room for two rows, in light lettering */
@@ -377,10 +402,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   .lyrics li[data-long] { font-size: .8em; }
 }
 @media (max-width: 520px) {
-  .wordmark, #lyrics-toggle, #ears-toggle, #immerse { display: none; }
+  .wordmark, #lyrics-toggle, #immerse { display: none; }
   .topbar { justify-content: flex-end; }
-  .top-actions { gap: 6px; }
-  .long { display: none; }
+  .top-actions { gap: 3px; }
+  .top-actions .icon-button { width: min(44px, (100vw - 56px) / 8); }
+  .ears-badge { grid-template-columns: auto auto auto auto; padding-block: 8px; }
+  .ears-badge canvas { width: 96px; height: 20px; }
+  .ears-badge p { grid-column: auto; white-space: nowrap; font-size: 13.5px; }
   .role { display: none; } /* the panel says so, and there's no room here */
   .topbar .text-button { padding: 0 14px; font-size: 14px; }
   .topbar { padding-inline: 14px; }
@@ -390,7 +418,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* Nearly square windows leave little wall above the sleeve */
 @media (min-aspect-ratio: 60/100) and (max-aspect-ratio: 92/100) {
   .wordmark { visibility: hidden; }
-  .now { width: calc(var(--now-width, 80vw) - 124px); }
   .now h1 { font-size: clamp(24px, 3.8vh, 40px); -webkit-line-clamp: 1; }
   .now p { margin-top: .2em; -webkit-line-clamp: 1; }
 }

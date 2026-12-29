@@ -5,10 +5,9 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { createCord } from "./cord.js";
 import { ease } from "./stage.js";
 import { glow } from "./paint.js";
-import { stationOf, LOW, HIGH } from "./gear-math.js";
+import { stationOf, LOW, HIGH, LAMP_FOOT } from "./gear-math.js";
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const LAMP_FOOT = { wide: { at: [0.5, 0.195, 0], s: 1 }, tall: { at: [0.2, 0.335, 0.15], s: 0.92 } };
 
 function sheet(width, height) {
   const canvas = Object.assign(document.createElement("canvas"), { width, height });

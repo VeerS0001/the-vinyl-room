@@ -11,17 +11,39 @@ export function painted(size, paint, { colour = true } = {}) {
   return texture;
 }
 
-/** Height of a fine woven cloth. */
-export const cloth = () => painted(128, (x, size) => {
-  const n = 16, cell = size / n;
-  for (let row = 0; row < n; row++) for (let col = 0; col < n; col++) {
-    const over = (row + col) % 2, light = 125 + Math.random() * 60;
-    const fade = over ? x.createLinearGradient(col * cell, 0, (col + 1) * cell, 0) : x.createLinearGradient(0, row * cell, 0, (row + 1) * cell);
-    fade.addColorStop(0, "#444"); fade.addColorStop(0.5, `rgb(${light} ${light} ${light})`); fade.addColorStop(1, "#444");
-    x.fillStyle = fade;
-    x.fillRect(col * cell, row * cell, cell, cell);
-  }
-}, { colour: false });
+/** Knitted wool, stitch by stitch: { map, height }. One tile is 12 stitches across and 16 rows high. */
+export function knit() {
+  const across = 12, rows = 16, size = 512, w = size / across, h = size / rows, seeds = Array.from({ length: across * rows }, () => Math.random());
+  const draw = (stroke) => (x) => {
+    stroke.ground(x);
+    x.lineCap = "round";
+    for (let row = -1; row <= rows; row++) for (let col = 0; col < across; col++) for (const side of [-1, 1]) {
+      const seed = seeds[((row + rows) % rows) * across + col], cx = (col + 0.5) * w, y = row * h;
+      // Each stitch is a V: two plump strands leaning in to meet
+      const from = [cx + side * w * 0.43, y - h * 0.34], to = [cx + side * w * 0.07, y + h * 0.92];
+      for (const [wide, shade] of stroke.layers) {
+        x.strokeStyle = shade(seed, side); x.lineWidth = w * wide;
+        x.beginPath(); x.moveTo(...from); x.quadraticCurveTo(cx + side * w * 0.36, y + h * 0.42, ...to); x.stroke();
+      }
+    }
+    stroke.after?.(x);
+  };
+  const grey = (v) => `rgb(${v} ${v} ${v})`;
+  const height = painted(size, draw({ ground: (x) => { x.fillStyle = "#111"; x.fillRect(0, 0, size, size); }, layers: [[0.42, () => grey(70)], [0.32, () => grey(130)], [0.2, () => grey(190)], [0.09, () => grey(235)]] }), { colour: false });
+  const map = painted(size, draw({
+    ground: (x) => { x.fillStyle = "#6a6a6a"; x.fillRect(0, 0, size, size); },
+    layers: [[0.42, (s) => grey(128 + s * 34)], [0.24, (s) => grey(170 + s * 46)]],
+    after(x) { // loose fibres, some lighter and some darker than the yarn
+      for (let i = 0; i < 5200; i++) {
+        const a = Math.random() * size, b = Math.random() * size, turn = Math.random() * 6.3, long = 4 + Math.random() * 12;
+        x.strokeStyle = Math.random() < 0.5 ? "rgb(255 250 240 / .16)" : "rgb(20 14 10 / .20)"; x.lineWidth = 0.7;
+        x.beginPath(); x.moveTo(a, b); x.quadraticCurveTo(a + Math.cos(turn) * long * 0.6, b + Math.sin(turn) * long * 0.6, a + Math.cos(turn + 0.7) * long, b + Math.sin(turn + 0.7) * long); x.stroke();
+      }
+    }
+  }));
+  for (const each of [map, height]) each.wrapS = each.wrapT = THREE.RepeatWrapping;
+  return { map, height };
+}
 
 /** Grooves, with the wider gaps between songs where the photographed record has them. */
 export const grooves = (gaps) => painted(1024, (x, size) => {

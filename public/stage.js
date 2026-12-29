@@ -4,6 +4,8 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createHand } from "./hand.js";
+import { createSurround } from "./surround.js";
+import { softShadows, NEAR, FAR } from "./shadows.js";
 import { grooves, sheen, label, pressed } from "./paint.js";
 
 export const ease = {
@@ -23,6 +25,8 @@ const HAND_SIZE = 1.12;
 const RIM = 0.16; // where on the record's edge the hand takes hold, in radians right of front
 
 export function createStage(canvas) {
+  const small = Math.min(innerWidth, innerHeight) < 600;
+  softShadows({ few: small });
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
   renderer.setClearColor(0, 0);
   renderer.toneMapping = THREE.AgXToneMapping; // the photographs were developed with AgX too
@@ -30,10 +34,23 @@ export function createStage(canvas) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+  // The photographs have grain, so everything moving through them has the same
+  if (!THREE.ShaderChunk.dithering_fragment.includes("filmGrain")) THREE.ShaderChunk.dithering_fragment += `
+#ifdef OPAQUE
+{ // filmGrain
+  vec3 p3 = fract( vec3( floor( gl_FragCoord.xyx / 1.25 ) ) * .1031 + fract( float( gl_FragCoord.z ) * 97. ) );
+  p3 += dot( p3, p3.yzx + 33.33 );
+  vec2 two = fract( ( p3.xx + p3.yz ) * p3.zy );
+  gl_FragColor.rgb += ( two.x + two.y - 1. ) * mix( .013, .028, smoothstep( 0., .45, dot( gl_FragColor.rgb, vec3( .3, .59, .11 ) ) ) );
+}
+#endif`;
   const scene = new THREE.Scene();
   const environment = new THREE.PMREMGenerator(renderer);
-  scene.environment = environment.fromScene(new RoomEnvironment(), 0.035).texture;
+  const studio = environment.fromScene(new RoomEnvironment(), 0.035).texture; // until the room itself is ready, and always for the record, which is matched to its photograph
+  scene.environment = studio;
   scene.environmentIntensity = 0.16;
+  const surround = createSurround(renderer);
+  let around = "", ambient = 0.16;
   const camera = new THREE.PerspectiveCamera(22, 1, 0.5, 80);
 
   /* ---------- Light, placed where it stood for the photographs ---------- */
@@ -43,7 +60,7 @@ export function createStage(canvas) {
   const above = new THREE.SpotLight("#ffc78c", 260, 0, 0.5, 1, 2);
   above.castShadow = true;
   above.shadow.mapSize.set(2048, 2048);
-  above.shadow.radius = 9;
+  above.shadow.camera.near = NEAR; above.shadow.camera.far = FAR;
   above.shadow.bias = -0.0008;
   above.shadow.normalBias = 0.055;
   const lamp = new THREE.PointLight("#ff8a35", 46, 0, 2);
@@ -78,7 +95,7 @@ export function createStage(canvas) {
   const record = new THREE.Group(), disc = new THREE.Group();
   record.add(disc);
   const grooveMap = grooves([0.85, 0.741, 0.641, 0.532]);
-  const vinyl = new THREE.MeshPhysicalMaterial({ map: grooveMap, color: "#c9a88c", roughness: 0.42, envMapIntensity: 0.6 });
+  const vinyl = new THREE.MeshPhysicalMaterial({ map: grooveMap, color: "#c9a88c", roughness: 0.42, envMap: studio, envMapIntensity: 0.16 });
   const edge = new THREE.MeshStandardMaterial({ color: "#0c0b0b", roughness: 0.35 });
   const body = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.02, 160), [edge, vinyl, vinyl]);
   const paper = new THREE.MeshStandardMaterial({ roughness: 0.75 });
@@ -102,6 +119,29 @@ export function createStage(canvas) {
   shine.visible = false;
   disc.add(shine);
   let pressing = null, lampFull = 46, lampLevel = 1;
+  const lying = new THREE.Color(), leaning = new THREE.Quaternion(), upward = new THREE.Vector3();
+  let shiny = 0.1;
+  /** Off the platter, vinyl is nearly black: only the streak that faces a light is bright. */
+  function tilt() {
+    if (!record.visible || !hand.group.visible) return;
+    record.getWorldQuaternion(leaning);
+    const lift = Math.min(1, Math.max(0, (1 - upward.set(0, 1, 0).applyQuaternion(leaning).y) * 14));
+    vinyl.color.copy(lying).multiplyScalar(1 - (pressing ? 0.28 : 0.62) * lift);
+    glint.material.opacity = shiny * (1 + 1.6 * lift);
+  }
+
+  /** Lights everything live by the photograph of where the table stands. */
+  async function lightBy(url, overhead) {
+    if (around === url) return;
+    around = url;
+    try {
+      const light = await surround(url, overhead);
+      if (around !== url) return;
+      scene.environment = light; ambient = 1;
+      setAmbient(); wake();
+    } catch { around = ""; } // the studio's light will do
+  }
+  const setAmbient = () => { scene.environmentIntensity = ambient * (0.4 + 0.6 * lampLevel); };
 
   /** Lights the hand, and presses the record, to suit where the table stands. */
   function dress({ sun = ["#ffd1a3", 1.5], above: over = ["#ffc78c", 260], lamp: glow = ["#ff8a35", 46], fill: around = ["#a88a70", "#6b3217", 0.5], vinyl: colour, look, match = [3, 2.727, 1.344, 0.5] } = {}) {
@@ -116,9 +156,10 @@ export function createStage(canvas) {
     shine.material.map = pressing?.glow || null;
     shine.material.needsUpdate = true;
     // match: its colour and its shine, measured so that nothing changes as the hand lifts it out of the photograph
-    vinyl.color.setRGB(...match.slice(0, 3));
+    lying.setRGB(...match.slice(0, 3));
+    vinyl.color.copy(lying);
     vinyl.specularIntensity = match[3];
-    glint.material.opacity = 0.2 * match[3];
+    glint.material.opacity = shiny = 0.2 * match[3];
     vinyl.needsUpdate = true;
     edge.color.set(colour || "#0c0b0b");
   }
@@ -126,9 +167,12 @@ export function createStage(canvas) {
   body.castShadow = body.receiveShadow = face.receiveShadow = true;
   record.visible = false;
 
-  const hand = createHand();
+  const hand = createHand({ small, sharp: renderer.capabilities.getMaxAnisotropy() });
   hand.group.scale.setScalar(HAND_SIZE);
   hand.group.visible = false;
+  // The sculpture arrives a moment later. If it never does, the record still changes, by itself.
+  const handReady = Promise.race([hand.ready.catch((error) => console.warn(error)), new Promise((done) => setTimeout(done, 6000))]);
+  hand.ready.then(() => wake(), () => {});
   hand.group.add(record);
   scene.add(hand.group);
 
@@ -164,7 +208,7 @@ export function createStage(canvas) {
   /* ---------- Time: one clock for everything live, stopped when nothing moves ---------- */
 
   const moves = new Set(), actors = new Set();
-  let running = false, last = 0;
+  let running = false, last = 0, pace = 1;
   /** Runs step(0..1) over some seconds. */
   const tween = (seconds, step, curve = ease.both) => new Promise((done) => {
     moves.add({ t: 0, seconds, step, curve, done });
@@ -178,7 +222,7 @@ export function createStage(canvas) {
     requestAnimationFrame(tick);
   }
   function tick(now) {
-    const dt = Math.min(0.1, Math.max(0, now - last) / 1000);
+    const dt = Math.min(0.1, Math.max(0, now - last) / 1000) * pace;
     last = now;
     for (const move of [...moves]) {
       move.t = Math.min(1, move.t + dt / move.seconds);
@@ -186,10 +230,42 @@ export function createStage(canvas) {
       if (move.t === 1) { moves.delete(move); move.done(); }
     }
     for (const actor of actors) actor(dt, now / 1000);
+    tilt();
+    const settle = weigh(dt);
     renderer.render(scene, camera);
+    settle?.();
     running = moves.size + actors.size > 0;
     // Finishing one move often starts the next, a moment later.
     if (running) requestAnimationFrame(tick); else setTimeout(() => { if (!running) renderer.render(scene, camera); }, 0);
+  }
+
+  /* ---------- Weight ---------- */
+
+  // An arm and a record have weight: they trail a little when they set off, carry on a little when they stop, and tip
+  // with it. Only the picture is moved, and it dies away near the platter, where the grip has to be exact.
+  const STIFF = 13, sway = { on: false, fresh: true, was: new THREE.Vector3(), speed: new THREE.Vector3(), off: new THREE.Vector3(), going: new THREE.Vector3() };
+  const moved = new THREE.Vector3(), push = new THREE.Vector3(), tipAxis = new THREE.Vector3(), tip = new THREE.Quaternion(), asPosed = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+  function weigh(dt) {
+    const { group } = hand;
+    if (!sway.on || !group.visible || dt <= 0) { sway.fresh = true; return null; }
+    if (sway.fresh) { sway.fresh = false; sway.was.copy(group.position); sway.speed.set(0, 0, 0); sway.off.set(0, 0, 0); sway.going.set(0, 0, 0); return null; }
+    moved.subVectors(group.position, sway.was).divideScalar(dt);
+    push.subVectors(moved, sway.speed).divideScalar(dt).clampLength(0, 90);
+    sway.was.copy(group.position); sway.speed.copy(moved);
+    for (let left = dt; left > 0; left -= 1 / 240) { // small steps, so a slow frame can't make it jump
+      const step = Math.min(left, 1 / 240);
+      sway.going.addScaledVector(push, -step).addScaledVector(sway.off, -STIFF * STIFF * step).addScaledVector(sway.going, -1.3 * STIFF * step);
+      sway.off.addScaledVector(sway.going, step);
+    }
+    sway.off.clampLength(0, 0.5);
+    const free = ease.soft(Math.min(1, Math.max(0, (group.position.distanceTo(poses.grip.position) - 0.25) / 1.6)));
+    if (free < 0.001) return null;
+    asPosed.position.copy(group.position); asPosed.quaternion.copy(group.quaternion);
+    group.position.addScaledVector(sway.off, free);
+    tipAxis.set(sway.off.z, 0, -sway.off.x);
+    const angle = tipAxis.length() * 0.42 * free;
+    if (angle > 1e-4) group.quaternion.premultiply(tip.setFromAxisAngle(tipAxis.normalize(), angle));
+    return () => { group.position.copy(asPosed.position); group.quaternion.copy(asPosed.quaternion); };
   }
 
   /* ---------- Changing the record ---------- */
@@ -250,6 +326,8 @@ export function createStage(canvas) {
 
   /** The hand comes in, takes the record off and carries it away. */
   async function take(source, turn, onGrip) {
+    await handReady;
+    sway.on = true;
     press(source, turn);
     hand.setGrip(0);
     record.visible = false;
@@ -265,6 +343,8 @@ export function createStage(canvas) {
   }
   /** The hand brings another record and sets it down. */
   async function bring(source, onSet) {
+    await handReady;
+    sway.on = true;
     press(source, 0);
     hand.setGrip(1);
     record.visible = hand.group.visible = true;
@@ -284,11 +364,14 @@ export function createStage(canvas) {
       await travel("hover", "away", 0.8, ease.leave, 0.15);
     } else await glide([poses.hover, poses.away], 1.1, { curve: ease.leave });
     hand.group.visible = false;
+    sway.on = false;
   }
 
   // One hand, one job: whatever is asked for next waits its turn.
   let queue = Promise.resolve(), jobs = 0;
+  let interrupt = null;
   function alone(task) {
+    interrupt?.();
     jobs++;
     const done = queue.then(task).finally(() => { jobs--; });
     queue = done.catch(() => {});
@@ -299,8 +382,15 @@ export function createStage(canvas) {
   return {
     alone,
     get busy() { return jobs > 0; },
+    above,
+    /** Called when something else needs the hand. */
+    set interrupt(call) { interrupt = call; },
+    /** Whether the furniture catches shadows, and hides what is behind it. */
+    shade(on) { shade.visible = on; },
     THREE, scene, camera, renderer, tween, wait, glide, take, bring, leave, hand, poses, record, toStage,
-    dress,
+    dress, lightBy,
+    /** 1 is as usual; less is slower. */
+    set pace(rate) { pace = rate; },
     /** Lets the hand's shadow fall on the right thing. */
     standFor(player, { turn = 0, scale = 1 } = {}) {
       const size = MACHINES[player];
@@ -312,7 +402,7 @@ export function createStage(canvas) {
       machine.position.set(middle.x + size[3] * scale, size[1] * scale / 2, middle.z + size[4] * scale);
       machine.rotation.y = turn;
     },
-    setLamp(level) { lampLevel = level; lamp.intensity = lampFull * level; },
+    setLamp(level) { lampLevel = level; lamp.intensity = lampFull * level; setAmbient(); },
     get size() { return size; },
     get space() { return geometry?.space; },
     /** Lines the camera up with the part of the photograph that is on screen. */
@@ -321,7 +411,7 @@ export function createStage(canvas) {
       const { space, size: [pw, ph] } = next;
       const width = canvas.clientWidth, height = canvas.clientHeight;
       size = [width, height];
-      renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+      renderer.setPixelRatio(Math.min(2, Math.max(small ? 1 : 1.5, devicePixelRatio || 1)));
       renderer.setSize(width, height, false);
       camera.fov = space.fovY;
       camera.aspect = pw / ph;

@@ -90,6 +90,11 @@ export function createSurprises({ stage, room, shadows, far = null }) {
     if (canvas === far) without(() => { x.moveTo(lamp[0] + tall * 0.115, lamp[1]); x.ellipse(lamp[0], lamp[1], tall * 0.115, tall * 0.16, 0, 0, 7); });
     else without(() => x.rect(lamp[0] - r, lamp[1] - r * 1.45, r * 2, r * 9));
     for (const outline of playerOutlines()) without(shape(outline));
+    const screen = canvas === far && document.getElementById("screen");
+    if (screen && !screen.hidden) { // the display stands in the room, so the view passes behind it
+      const box = screen.getBoundingClientRect(), base = canvas.getBoundingClientRect(), rim = box.height * 0.085;
+      if (box.width) without(() => x.rect(box.left - base.left - rim, box.top - base.top - rim, box.width + rim * 2, box.height + rim * 2));
+    }
     return { horizon, unit, width, height, top, layout, place: here.id, at: (f) => left + f * unit };
   }
   async function shadowPlay(seconds, draw) {

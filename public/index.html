@@ -35,16 +35,19 @@
     <canvas id="shadows" aria-hidden="true"></canvas>
     <canvas id="live" aria-hidden="true"></canvas>
     <button class="lamp-switch" id="lamp-switch" type="button" aria-label="The lamp" title="Lamp" aria-pressed="true"></button>
+    <button class="cover-button" id="cover-button" type="button" aria-label="Turn the cover over for the song's details" title="Turn the cover over" hidden></button>
     <img class="flat-cover" id="flat-cover" alt="" hidden>
     </div>
+    <section class="held" id="held" aria-label="The back of the cover" hidden>
+      <p class="unseen" id="held-words" aria-live="polite"></p>
+      <div><a class="text-button" id="held-link" target="_blank" rel="noopener">Open in Spotify</a><button class="text-button" id="held-back" type="button">Put it back</button></div>
+    </section>
 
     <header class="topbar">
       <a class="wordmark" href="./">The Vinyl Room</a>
       <div class="top-actions">
         <button class="role" id="role" type="button" hidden></button>
-        <button class="text-button primary" id="get-in" hidden>Get in</button>
         <button class="text-button" id="play-here" hidden>Play here</button>
-        <button class="text-button" id="spotify-connect" aria-label="Connect Spotify">Connect<span class="long">&nbsp;Spotify</span></button>
         <button class="icon-button" id="crate-toggle" aria-label="Choose a record" title="Choose a record">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16l-1.200 9.500H5.200zM6.500 7h11M8.500 4h7"/></svg>
         </button>
@@ -62,6 +65,12 @@
         <button class="icon-button" id="ears-toggle" aria-label="Earphones" title="Earphones" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 15.500V13a7.500 7.500 0 0 1 15 0v2.500"/><path d="M4.500 14.500h1.800a1.200 1.200 0 0 1 1.200 1.200v3.100a1.200 1.200 0 0 1-1.200 1.200H5.700a1.200 1.200 0 0 1-1.200-1.200zM19.500 14.500h-1.800a1.200 1.200 0 0 0-1.200 1.200v3.100a1.200 1.200 0 0 0 1.200 1.200h.6a1.200 1.200 0 0 0 1.200-1.200z"/></svg>
         </button>
+        <button class="icon-button" id="disco-toggle" aria-label="Disco" title="Disco" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.500v4"/><circle cx="12" cy="14" r="7.500"/><path d="M4.900 11.500h14.200M4.900 16.500h14.200M12 6.500c-4 4.500-4 10.500 0 15M12 6.500c4 4.500 4 10.500 0 15"/></svg>
+        </button>
+        <button class="icon-button" id="lofi-toggle" aria-label="Lofi" title="Lofi: soft and slow" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.800 14.300A8.200 8.200 0 1 1 9.700 4.200a6.500 6.500 0 0 0 10.100 10.100z"/><path d="M15.500 4.500h3.500l-3.500 4H19"/></svg>
+        </button>
         <button class="icon-button" id="immerse" aria-label="Fill the screen" title="Fill the screen" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4.500h4.500M15.500 4.500H20V9M20 15v4.500h-4.500M8.500 19.500H4V15"/></svg>
         </button>
@@ -77,8 +86,9 @@
     <section class="now">
       <div aria-live="polite">
         <h1 id="track-title">Put a record on</h1>
-        <p id="track-artist">Connect Spotify, or press play to look around.</p>
+        <p id="track-artist">Press play, or choose a record.</p>
       </div>
+      <a class="watch-link" id="song-link" target="_blank" rel="noopener" hidden>Open in Spotify</a>
       <a class="watch-link" id="watch-link" target="_blank" rel="noopener" hidden>Watch the video</a>
     </section>
 
@@ -125,30 +135,13 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
-    <p id="spotify-status">Not connected</p>
-    <button class="text-button primary" id="spotify-connect-drawer">Connect Spotify</button>
-    <button class="text-button primary" id="spotify-disconnect" hidden>Disconnect</button>
-    <div id="locked-help" hidden>
-      <p>Spotify only lets in people on this site's guest list: its owner, and up to five others. Either of these gets you in:</p>
-      <p><strong>Ask Veer to add you.</strong> Send Veer the name and email of your Spotify account. They go in the Spotify Developer Dashboard, under this app's User Management tab. This page lets you in by itself once that's done.</p>
-      <p><strong>Or use your own Spotify app,</strong> just below. It's free with Premium, and you won't need to be on the list.</p>
+    <p id="spotify-status">Ready to play. There's nothing to set up.</p>
+    <p>Press play or choose a record, and Spotify's own player starts right here. If you're logged in at <a href="https://open.spotify.com" target="_blank" rel="noopener">open.spotify.com</a> in this browser, you hear whole songs. If not, Spotify plays previews.</p>
+    <div id="library-offer">
+      <p>To see your own playlists and liked songs here, connect your account. Spotify allows this for a few accounts only, but the music plays either way.</p>
+      <button class="text-button" id="spotify-connect-drawer">Connect my library</button>
     </div>
-    <details class="own-app" id="own-app-details">
-      <summary>Use your own Spotify app</summary>
-      <ol>
-        <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify Developer Dashboard</a> and create an app. Tick Web API and Web Playback SDK.</li>
-        <li>Give it this Redirect URI, exactly: <code id="own-app-address"></code></li>
-        <li>Copy its Client ID and paste it here. Never share the client secret.</li>
-      </ol>
-      <form id="own-app-form">
-        <label for="own-app">Client ID</label>
-        <div class="field-row"><input id="own-app" type="text" autocomplete="off" spellcheck="false" maxlength="40"><button class="text-button">Use it</button></div>
-        <p class="problem" id="own-app-problem" role="alert"></p>
-      </form>
-      <button class="quiet" id="own-app-reset" type="button" hidden>Go back to the site's own app</button>
-    </details>
-    <p>Music plays right here in the page. That needs Spotify Premium. You sign in on Spotify's own page, so this site never sees your password.</p>
-    <p id="setup-note">This copy of the room has no Spotify Client ID yet. The README has the steps.</p>
+    <button class="text-button" id="spotify-disconnect" hidden>Disconnect</button>
 
     <h2>The room</h2>
     <label class="switch"><input type="checkbox" id="lyrics-switch" checked> <span>Show the lyrics</span></label>
@@ -158,7 +151,7 @@
     <h2>About</h2>
     <p>The Vinyl Room is a place to sit with a record. Choose something, watch it go on, and stay a while.</p>
     <dl class="credits">
-      <div><dt>Founder</dt><dd>Veer Shah</dd></div>
+      <div><dt>Main</dt><dd>Veer Shah</dd></div>
       <div><dt>Contributor</dt><dd>Diganta</dd></div>
     </dl>
   </aside>
@@ -173,6 +166,7 @@
     <form role="search"><input type="search" id="crate-search" placeholder="Songs, albums, playlists" aria-label="Search Spotify" autocomplete="off" enterkeyhint="search"></form>
     <div class="tabs" id="crate-tabs" role="group" aria-label="Your music"></div>
     <div class="crate-scroll"><ul id="crate-list" aria-live="polite"></ul></div>
+    <section class="card" id="card" aria-label="Spotify player" hidden></section>
   </aside>
   <aside class="drawer" id="places-drawer" aria-label="Places and lights" inert>
     <div class="drawer-top">
@@ -186,7 +180,11 @@
     <div class="places players" id="players"></div>
     <h2>Lights</h2>
     <label class="switch"><input type="checkbox" id="lamp-on" checked> <span>Lamp</span></label>
-    <label class="switch"><input type="checkbox" id="dj-on"> <span>DJ light show</span></label>
+    <label class="switch"><input type="checkbox" id="disco-on"> <span>Disco</span></label>
+    <p class="small">A mirror ball, and a heavy rock beat that plays while no song is chosen. Spotify doesn't let a site add bass to its songs.</p>
+    <label class="switch"><input type="checkbox" id="dj-on"> <span>Coloured beams with Disco</span></label>
+    <label class="switch"><input type="checkbox" id="lofi-on"> <span>Lofi</span></label>
+    <p class="small">Warm, soft and slow, with a quiet beat of the room's own while no song is chosen. A Spotify song itself can't be slowed down by a site.</p>
     <label class="switch"><input type="checkbox" id="lights-on" checked> <span>Lights that move with the rhythm</span></label>
     <h2>Sound of the place</h2>
     <label class="switch"><input type="checkbox" id="sounds-on" checked> <span>Background sounds</span></label>
@@ -203,6 +201,8 @@
       <button class="tap" id="tap" type="button">Tap</button>
       <div><strong id="tempo"></strong><span>Tap along with the song to set the beat, or press B.</span></div>
     </div>
+    <button class="text-button" id="ear-tab" type="button" aria-pressed="false" hidden>Follow the real sound</button>
+    <p class="small" id="ear-tab-note" hidden>Your browser will ask to share this tab and its sound. It stays on this device.</p>
     <button class="text-button" id="ear" type="button" aria-pressed="false">Listen with the microphone</button>
     <p class="small">Follows the real rhythm coming out of your speakers. The sound stays in this page and is never recorded.</p>
   </aside>

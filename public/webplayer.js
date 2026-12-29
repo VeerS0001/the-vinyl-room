@@ -15,8 +15,8 @@ function loadSdk() {
   });
 }
 
-/** onState: the player's state, or null once music moves to another device. */
-export function createWebPlayer({ spotify, volume, onState, onReady, onProblem }) {
+/** onState: the player's state, or null once music moves to another device. onUnable: no Premium, or a browser that can't. */
+export function createWebPlayer({ spotify, volume, onState, onReady, onProblem, onUnable = () => {} }) {
   let player = null, device = null, starting = null, stopped = false;
   let announce;
   let ready = new Promise((resolve) => { announce = resolve; });
@@ -35,9 +35,9 @@ export function createWebPlayer({ spotify, volume, onState, onReady, onProblem }
       player.addListener("not_ready", () => { device = null; ready = new Promise((resolve) => { announce = resolve; }); });
       player.addListener("player_state_changed", onState);
       player.addListener("autoplay_failed", () => onProblem("Your browser held the music back. Press play."));
-      player.addListener("initialization_error", () => onProblem("This browser can't play Spotify. Try Chrome, Edge, Firefox or Safari."));
+      player.addListener("initialization_error", () => onUnable());
       player.addListener("authentication_error", () => onProblem("Spotify needs you to connect again to play music here."));
-      player.addListener("account_error", () => onProblem("Listening here needs Spotify Premium."));
+      player.addListener("account_error", () => onUnable());
       player.addListener("playback_error", () => onProblem("Spotify couldn't play that one. Try another."));
       if (!(await player.connect())) onProblem("Couldn't start the player. Reload the page to try again.");
     })().catch((error) => { starting = null; onProblem(error.message); });

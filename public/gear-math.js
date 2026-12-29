@@ -15,3 +15,6 @@ export function stationOf(key) {
   for (const c of String(key || "")) n = Math.imul(n ^ c.charCodeAt(0), 16777619);
   return Math.round((LOW + 0.6 + (((n >>> 0) % 10000) / 10000) * (HIGH - LOW - 1.2)) * 10) / 10;
 }
+
+/** Where the lamp stands in each photograph, and at what size. */
+export const LAMP_FOOT = { wide: { at: [0.5, 0.195, 0], s: 1 }, tall: { at: [0.2, 0.335, 0.15], s: 0.92 } };

@@ -49,14 +49,15 @@ function fakes() {
   class Context {
     constructor() { Context.last = this; this.state = "running"; this.currentTime = 0; this.destination = node(); this.gains = []; this.sampleRate = 48000; }
     createGain() { const g = node({ gain: param(1) }); this.gains.push(g); return g; }
-    createBiquadFilter() { const f = node({ frequency: param(0), Q: param(0) }); (this.filters ||= []).push(f); return f; }
+    createBiquadFilter() { const f = node({ frequency: param(0), Q: param(0), gain: param(0) }); (this.filters ||= []).push(f); return f; }
     createChannelSplitter() { return node(); }
     createChannelMerger() { return node(); }
     createStereoPanner() { return node({ pan: param(0) }); }
     createBuffer(_, length, rate) { const data = new Float32Array(8); return { duration: length / rate, name: "air", getChannelData: () => data }; }
     createDynamicsCompressor() { return node({ threshold: param(0), ratio: param(0), attack: param(0), release: param(0) }); }
     createBufferSource() { return node({ playbackRate: param(1), start() { started.push(this); }, stop(at) { this.ended = at ?? "now"; } }); }
-    createOscillator() { return node({ frequency: param(0), start() { this.kick = true; started.push(this); }, stop(at) { this.ended = at; } }); }
+    createWaveShaper() { return node(); }
+    createOscillator() { return node({ frequency: param(0), detune: param(0), start() { started.push(this); }, stop(at) { this.ended = at; } }); }
     async decodeAudioData(data) { return { duration: 24.5, name: data }; }
     async suspend() { this.state = "suspended"; }
     async resume() { this.state = "running"; }
@@ -67,8 +68,9 @@ function fakes() {
   const fetch = async (path) => ({ ok: true, arrayBuffer: async () => path });
   return { Context, started, timers, options: { Context, later, cancel, fetch, page: null, random: () => 0.5 } };
 }
+const beat = { now: () => 0, tempo: () => ({ bpm: 120, beatAt: 100 }) };
 const settle = () => new Promise((done) => setTimeout(done, 5));
-const names = (list) => list.map((s) => s.buffer?.name ?? "kick");
+const names = (list) => list.map((s) => s.buffer?.name ?? "tone");
 
 test("silent before the first tap, then the place and the player are heard", async () => {
   const { Context, started, options } = fakes(), sounds = createSounds(options);
@@ -87,16 +89,18 @@ test("silent before the first tap, then the place and the player are heard", asy
   assert.equal(started.at(-1).buffer.name, "sounds/beach.mp3");
 });
 
-test("a song shuts everything out within 150 ms, one-shots, kicks and thunder too", async () => {
+test("a song shuts everything out within 150 ms, one-shots, the disco's band and thunder too", async () => {
   const { Context, started, timers, options } = fakes(), sounds = createSounds(options);
   sounds.unlock();
-  sounds.setBass(true);
   sounds.setRain(true);
   await settle();
   assert.ok(timers.some((t) => t.ms === 80000), "thunder is on its way");
   assert.ok(await sounds.play("strike") > 0);
-  const strike = started.at(-1), count = started.length + 1;
-  sounds.thump(100);
+  const strike = started.at(-1);
+  sounds.setBand("rock", beat);
+  await settle();
+  assert.ok(sounds.banding && names(started).includes("tone"));
+  const count = started.length;
   const slow = sounds.play("tune"); // still being fetched when the song starts
   sounds.setAllowed(false);
   const gate = Context.last.gains[3].gain;
@@ -104,7 +108,9 @@ test("a song shuts everything out within 150 ms, one-shots, kicks and thunder to
   assert.ok(gate.at <= 0.15);
   assert.equal(await slow, 0);
   assert.equal(await sounds.play("knob"), 0);
-  sounds.thump();
+  timers.filter((t) => t.ms === 60).forEach((t) => t.run());
+  await settle();
+  assert.equal(sounds.banding, false);
   assert.equal(started.length, count);
   assert.ok(!timers.some((t) => t.ms === 80000));
   timers.find((t) => t.ms <= 150).run();
@@ -115,19 +121,19 @@ test("a song shuts everything out within 150 ms, one-shots, kicks and thunder to
   assert.equal(Context.last.state, "running");
 });
 
-test("kicks wait for DJ mode, and a missing file or browser never throws", async () => {
+test("the band waits for the disco, and a missing file or browser never throws", async () => {
   const { started, options } = fakes(), sounds = createSounds({ ...options, fetch: async () => ({ ok: false, status: 404 }) });
   const warn = console.warn;
   console.warn = () => {};
   sounds.unlock();
-  sounds.thump();
   assert.equal(await sounds.play("knob"), 0);
   assert.equal(started.length, 0);
-  sounds.setBass(true);
-  sounds.thump();
-  assert.deepEqual(names(started), ["kick"]);
+  sounds.setBand("rock", beat);
+  assert.ok(started.length && names(started).every((name) => name === "tone")); // the guitar needs no file
+  sounds.setBand(null);
+  assert.equal(sounds.banding, false);
   const none = createSounds({ Context: undefined, page: null });
-  none.unlock(); none.setMuffled(1); none.setRain(true); none.setVolume(0.4); none.thump(); none.stop();
+  none.unlock(); none.setMuffled(1); none.setRain(true); none.setVolume(0.4); none.setBand("rock", beat); none.stop();
   console.warn = warn;
 });
 

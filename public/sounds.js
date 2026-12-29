@@ -3,6 +3,10 @@
 // passes through. Most are field recordings, cut by scene/sounds.py; each loop carries a quarter second of itself at
 // both ends, so it joins up wherever a browser's MP3 decoder happens to start.
 
+import { createBand, rockTempo, stepsBetween } from "./rock.js";
+import { createLofi, lofiTempo, LOFI_STEPS } from "./lofi.js";
+import { createReader } from "./beat.js";
+
 const EDGE = 0.25, LOOP = 24, CROSS = 1.5, SHUT = 0.12;
 
 const BEDS = { home: "home", pub: "pub", cyberpunk: "cyberpunk", beach: "beach", rooftop: "rooftop", cabin: "cabin", cafe: "cafe" };
@@ -45,11 +49,15 @@ export function muffleCurves(from, to, steps = 64) {
   return { hz, gain };
 }
 
+/** Where things are around the listener, in metres: x to the right, y up, z towards them. */
+export const SPOTS = { player: [0.16, -0.28, -0.85], lamp: [0.72, -0.05, -0.8], left: [-1.6, 0.35, 0.9], right: [1.6, 0.35, 0.9], sky: [-2, 4, -3], speakers: [[-0.55, -0.12, -0.9], [0.62, -0.12, -0.9]] };
+const AT_LAMP = /^(strike|blow|chain|switch|lamp|neon)/;
+
 /** How each place answers a sound. size: metres to the walls; seconds until it has died away; dull: how high the echo
     still reaches, in Hz; wet: how loud it is; floor and people soak it up, bare tiles and glass don't. */
 export const ECHO = {
-  home: { size: 4, seconds: 0.45, dull: 3600, wet: 0.22 }, pub: { size: 7, seconds: 0.85, dull: 3000, wet: 0.30 }, cyberpunk: { size: 14, seconds: 1.9, dull: 5200, wet: 0.34 },
-  beach: { size: 9, seconds: 0.25, dull: 2200, wet: 0.05 }, rooftop: { size: 38, seconds: 1.3, dull: 2400, wet: 0.16 }, cabin: { size: 3.4, seconds: 0.38, dull: 2600, wet: 0.22 }, cafe: { size: 8, seconds: 1.05, dull: 5600, wet: 0.26 }
+  home: { size: 4, seconds: 0.55, dull: 3600, wet: 0.32 }, pub: { size: 7, seconds: 0.95, dull: 3000, wet: 0.38 }, cyberpunk: { size: 14, seconds: 1.9, dull: 5200, wet: 0.34 },
+  beach: { size: 9, seconds: 0.25, dull: 2200, wet: 0.05 }, rooftop: { size: 38, seconds: 1.3, dull: 2400, wet: 0.16 }, cabin: { size: 3.4, seconds: 0.45, dull: 2600, wet: 0.31 }, cafe: { size: 8, seconds: 1.15, dull: 5600, wet: 0.35 }
 };
 /** That answer as a recording of a single clap: a few clear bounces off the walls, then a fading blur, different in each ear. */
 export function clapIn({ size, seconds, dull }, rate, random = Math.random) {
@@ -80,7 +88,7 @@ export function createSounds({
   page = globalThis.document, later = setTimeout, cancel = clearTimeout, random = Math.random
 } = {}) {
   const wants = { on: true, allowed: true, hidden: Boolean(page?.hidden), place: "home", machine: "turntable", running: false, rain: false };
-  let context = null, gate, master, open, echo = null, room = null, wet = null, ears = null, air = null, volume = 0.6, bass = false, stopped = false, resting = 0, storm = 0;
+  let context = null, gate, master, open, echo = null, room = null, wet = null, ears = null, air = null, volume = 0.6, band = null, stand = null, ahead = 0, reader = null, upTo = 0, stopped = false, resting = 0, storm = 0;
   const seal = [0, 1].map(() => ({ from: 0, to: 0, began: 0, seconds: 0 })); // left, right
   const buffers = new Map(), live = new Set(), channels = {};
 
@@ -104,31 +112,60 @@ export function createSounds({
     param.linearRampToValueAtTime(value, now + seconds);
   }
 
-  /** One thing at a time, going round for ever; a new one fades in over the old. */
-  function channel(seconds, inRoom = false) {
+  /** Somewhere around the listener's head. What goes in is heard from there: each ear in its own time and tone. */
+  function spot([x, y, z], to = open) {
+    const panner = context.createPanner?.();
+    if (!panner) return to;
+    panner.panningModel = "HRTF"; panner.distanceModel = "inverse"; panner.rolloffFactor = 0; // how loud it is has been set already
+    if (panner.positionX) { panner.positionX.value = x; panner.positionY.value = y; panner.positionZ.value = z; } else panner.setPosition(x, y, z);
+    panner.connect(to);
+    return panner;
+  }
+  const spots = {};
+  const at = (name) => spots[name] ||= spot(SPOTS[name]);
+
+  /** One thing at a time, going round for ever; a new one fades in over the old. around: it comes from every side. */
+  function channel(seconds, { inRoom = false, around = false } = {}) {
     let wanted = null, playing = null;
     return async (name) => {
       if (name === wanted) return;
       wanted = name;
       if (playing) {
-        const { source, gain } = playing;
+        const { sources, gain } = playing;
         playing = null;
         ramp(gain.gain, 0, seconds);
-        source.stop(context.currentTime + seconds + 0.1);
+        for (const source of sources) source.stop(context.currentTime + seconds + 0.1);
       }
       if (!name) return;
       const buffer = await load(name);
       if (!buffer) { if (wanted === name) wanted = null; return; } // the next change tries again
       if (wanted !== name || stopped) return;
       guard(() => {
-        const source = context.createBufferSource(), gain = context.createGain();
-        Object.assign(source, { buffer, loop: true, loopStart: EDGE, loopEnd: Math.min(EDGE + LOOP, buffer.duration) });
+        const gain = context.createGain(), sources = [], begin = random() * (LOOP - 1);
+        const start = (to, later, level) => { // the same place at another moment on each side is what makes it surround you
+          const source = context.createBufferSource(), part = context.createGain();
+          Object.assign(source, { buffer, loop: true, loopStart: EDGE, loopEnd: Math.min(EDGE + LOOP, buffer.duration) });
+          part.gain.value = level;
+          source.connect(part).connect(to);
+          source.start(0, EDGE + ((begin + later) % (LOOP - 1)));
+          sources.push(source);
+        };
         gain.gain.value = 0;
-        source.connect(gain).connect(open);
+        gain.connect(inRoom ? at("player") : open);
         if (inRoom) gain.connect(echo);
-        source.start(0, EDGE + random() * (LOOP - 1));
+        if (around && context.createPanner) {
+          start(gain, 0, 0.72);
+          for (const [side, later] of [["left", LOOP * 0.37], ["right", LOOP * 0.71]]) {
+            const own = context.createGain();
+            own.gain.value = 0;
+            own.connect(at(side));
+            start(own, later, 0.62);
+            ramp(own.gain, levelOf(name), seconds);
+            sources.push({ stop: () => ramp(own.gain, 0, seconds) }); // fades with the rest
+          }
+        } else start(gain, 0, 1);
         ramp(gain.gain, levelOf(name), seconds);
-        playing = { source, gain };
+        playing = { sources, gain };
       });
     };
   }
@@ -189,13 +226,48 @@ export function createSounds({
       source.buffer = buffer;
       source.playbackRate.value = rate;
       level.gain.value = levelOf(name) * gain;
-      source.connect(level).connect(NEAR.has(name) ? gate : open);
+      source.connect(level).connect(NEAR.has(name) ? gate : at(THUNDER.includes(name) ? "sky" : AT_LAMP.test(name) ? "lamp" : "player"));
       if (!NEAR.has(name)) level.connect(echo);
       source.onended = () => live.delete(node);
       live.add(node);
       source.start();
       return buffer.duration / rate;
     }) || 0;
+  }
+
+  const BAND = new Set(["guitar", "bass", "push", "kick", "snare", "hat", "crash", "piano", "tine", "tune", "dust"]);
+  const keep = (name, source, gain) => { const node = { name, source, gain }; source.onended = () => live.delete(node); live.add(node); };
+  /** Where the band is heard from. With no earphones on it comes out of the player across the room: flat, with little bass
+      or air, and the room answering. With them on it is close and whole, and the room is what fades. */
+  function bandstand() {
+    if (stand) return stand;
+    const all = context.createGain(), tail = context.createGain(), close = context.createGain(), away = context.createGain(), low = context.createBiquadFilter(), high = context.createBiquadFilter(), box = context.createBiquadFilter(), send = context.createGain();
+    low.type = "highpass"; low.frequency.value = 150; low.Q.value = 0.5;
+    high.type = "lowpass"; high.frequency.value = 3400; high.Q.value = 0.4;
+    box.type = "peaking"; box.frequency.value = 850; box.Q.value = 0.8; box.gain.value = 3.5;
+    send.gain.value = 1.9;
+    all.connect(close).connect(gate);
+    all.connect(low).connect(high).connect(box).connect(away);
+    for (const place of SPOTS.speakers) away.connect(spot(place)); // two small speakers on the desk
+    away.connect(send).connect(echo);
+    tail.connect(away); // whatever asks for echo itself only has it out in the room
+    const on = seal[0].to > 0.5 || seal[1].to > 0.5;
+    close.gain.value = on ? 1 : 0; away.gain.value = on ? 0 : 0.42; tail.gain.value = 0.25;
+    return stand = { all, tail, close, away };
+  }
+  const BANDS = { rock: { make: createBand, tempo: rockTempo }, lofi: { make: createLofi, tempo: lofiTempo, steps: LOFI_STEPS } }, made = {};
+  /** Writes the next moments of the band's beat, a little ahead of time so it never stumbles. */
+  function rock() {
+    cancel(ahead);
+    if (!band || stopped) return;
+    ahead = later(rock, 60);
+    if (!context || context.state !== "running" || !mixOf(wants).heard) { upTo = 0; return; }
+    guard(() => {
+      const { make, steps } = BANDS[band.kind], player = made[band.kind] ||= make({ context, out: bandstand().all, echo: bandstand().tail, load, keep });
+      const tempo = BANDS[band.kind].tempo(band.tempo()), now = band.now(), from = Math.max(upTo, now + 20), to = now + 190;
+      for (const { step, at } of stepsBetween(from, to, tempo, steps)) player.play(step, context.currentTime + (at - now) / 1000, 60 / tempo.bpm / 4);
+      upTo = Math.max(upTo, to);
+    });
   }
 
   function onHide() { set("hidden", page.hidden); }
@@ -230,9 +302,9 @@ export function createSounds({
         });
         together.connect(gate).connect(master).connect(limit).connect(made.destination);
         context = made;
-        channels.bed = channel(CROSS);
-        channels.machine = channel(0.5, true);
-        channels.rain = channel(2);
+        channels.bed = channel(CROSS, { around: true });
+        channels.machine = channel(0.5, { inRoom: true });
+        channels.rain = channel(2, { around: true });
         page?.addEventListener?.("visibilitychange", onHide);
         settle();
         later(() => { if (!stopped) SHOTS.forEach(load); }, 2500); // fetched early, so each lands on its moment
@@ -250,6 +322,11 @@ export function createSounds({
     /** How closed the ears are, 0 to 1: both of them, or "left" or "right". */
     setMuffled(amount, seconds = 1.4, which = "both") {
       const to = Math.min(1, Math.max(0, amount)), now = context?.currentTime || 0;
+      later(() => { // one ear is enough to be listening through them
+        if (!stand || stopped) return;
+        const on = Math.max(seal[0].to, seal[1].to) > 0.5;
+        guard(() => { ramp(stand.close.gain, on ? 1 : 0, Math.max(0.05, seconds * 0.7)); ramp(stand.away.gain, on ? 0 : 0.42, Math.max(0.05, seconds * 0.7)); });
+      }, 0);
       seal.forEach((was, side) => {
         if (which === (side ? "left" : "right")) return;
         const t = was.seconds ? Math.min(1, (now - was.began) / was.seconds) : 1, from = was.from + (was.to - was.from) * t * t * (3 - 2 * t);
@@ -271,7 +348,6 @@ export function createSounds({
         const now = context.currentTime, pan = context.createStereoPanner?.() || context.createGain();
         if (pan.pan) pan.pan.value = which === "left" ? -0.92 : which === "right" ? 0.92 : 0;
         pan.connect(gate);
-        const keep = (name, source, gain) => { const node = { name, source, gain }; source.onended = () => live.delete(node); live.add(node); };
         const push = context.createOscillator(), weight = context.createGain();
         push.frequency.setValueAtTime(closing ? 92 : 48, now);
         push.frequency.exponentialRampToValueAtTime(closing ? 38 : 84, now + 0.20);
@@ -299,29 +375,30 @@ export function createSounds({
         rush.start(now, random()); rush.stop(now + long + 0.02);
       });
     },
-    setBass(on) { bass = Boolean(on); },
-    /** A deep kick drum, this many milliseconds from now. */
-    thump(ms = 0) {
-      if (!bass || !context || stopped || !mixOf(wants).heard) return;
-      guard(() => {
-        const at = context.currentTime + Math.max(0, ms) / 1000, source = context.createOscillator(), level = context.createGain();
-        const node = { name: "thump", source, gain: level };
-        source.frequency.setValueAtTime(150, at);
-        source.frequency.exponentialRampToValueAtTime(46, at + 0.09);
-        level.gain.setValueAtTime(0.0001, at);
-        level.gain.exponentialRampToValueAtTime(0.7, at + 0.004);
-        level.gain.exponentialRampToValueAtTime(0.0001, at + 0.34);
-        source.connect(level).connect(open);
-        level.connect(echo);
-        source.onended = () => live.delete(node);
-        live.add(node);
-        source.start(at);
-        source.stop(at + 0.36);
-      });
+    /** A band of the room's own, "rock" or "lofi", in time with tempo() on the clock now(). null sends it home. */
+    setBand(kind, how) {
+      if ((band?.kind || null) === (kind || null)) return;
+      band = kind ? { kind, ...how } : null; upTo = 0;
+      if (context) guard(() => { for (const node of live) if (BAND.has(node.name)) { ramp(node.gain.gain, 0, 0.12); node.source.stop(context.currentTime + 0.14); } });
+      rock();
+    },
+    /** Whether that band can be heard just now. */
+    get banding() { return Boolean(band && context?.state === "running" && mixOf(wants).heard && volume > 0); },
+    /** What is really coming out just now: { bars, pulse }, for the lights and the graph. Null when no band plays. */
+    hear(at) {
+      if (!this.banding) return null;
+      return guard(() => {
+        if (!reader) {
+          const analyser = context.createAnalyser();
+          bandstand().all.connect(analyser);
+          reader = createReader(analyser, context.sampleRate);
+        }
+        return reader.read(at);
+      }) || null;
     },
     stop() {
       stopped = true;
-      cancel(resting); cancel(storm);
+      cancel(resting); cancel(storm); cancel(ahead);
       page?.removeEventListener?.("visibilitychange", onHide);
       context?.close?.().catch?.(() => {});
     }

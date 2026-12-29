@@ -65,17 +65,43 @@ export function createOnset({ refractory = 380 } = {}) {
   };
 }
 
-/** Listens to the room itself, the way a disco light does. The sound is never recorded or sent anywhere. */
-export async function createEar() {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+/** Where a song has got to among its own beats (seconds from its start), as a tempo on the clock now. Null outside them. */
+export function beatIn(beats, seconds, now) {
+  if (!beats?.length || beats.length < 4 || seconds > beats.at(-1) + 4) return null;
+  let low = 0, high = beats.length - 2;
+  if (seconds < beats[0]) return seconds < beats[0] - 0.05 ? null : { bpm: 60 / (beats[1] - beats[0]), beatAt: now };
+  while (low < high) { const middle = (low + high + 1) >> 1; if (beats[middle] <= seconds) low = middle; else high = middle - 1; }
+  const gap = beats[low + 1] - beats[low], bpm = 60 / gap;
+  return { bpm, beatAt: now - (low + (seconds - beats[low]) / gap) * gap * 1000 };
+}
+
+/** For a song whose beat isn't known: the graph only breathes, and claims no rhythm. */
+export function breathing(now, out = new Float32Array(BARS)) {
+  for (let i = 0; i < BARS; i++) out[i] = 0.10 + 0.07 * Math.sin(now / 1900 + i * 0.42) * Math.sin(now / 3100 + i * 0.17);
+  return out;
+}
+
+/** Listens the way a disco light does: "microphone", or "tab" for this page's own sound. Never recorded or sent anywhere. */
+export async function createEar(from = "microphone") {
+  const devices = navigator.mediaDevices, plain = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const stream = await (from === "tab" ? devices.getDisplayMedia({ video: true, audio: { ...plain, suppressLocalAudioPlayback: false }, preferCurrentTab: true, selfBrowserSurface: "include", systemAudio: "include" }) : devices.getUserMedia({ audio: plain }));
+  if (!stream.getAudioTracks().length) { stream.getTracks().forEach((track) => track.stop()); throw new Error("no sound shared"); }
   const context = new AudioContext();
   await context.resume();
   const analyser = context.createAnalyser();
+  context.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(analyser);
+  const { read } = createReader(analyser, context.sampleRate);
+  let ended = () => {};
+  stream.getAudioTracks()[0].addEventListener("ended", () => ended());
+  return { read, set onEnd(call) { ended = call; }, stop() { stream.getTracks().forEach((track) => track.stop()); context.close(); } };
+}
+
+/** Turns sound going through an analyser into bars and knocks. */
+export function createReader(analyser, rate) {
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0.55;
-  context.createMediaStreamSource(stream).connect(analyser);
   const bins = new Uint8Array(analyser.frequencyBinCount), bars = new Float32Array(BARS);
-  const onset = createOnset(), hertz = context.sampleRate / analyser.fftSize;
+  const onset = createOnset(), hertz = rate / analyser.fftSize;
   const edges = Array.from({ length: BARS + 1 }, (_, i) => Math.round((45 * (11000 / 45) ** (i / BARS)) / hertz));
   let loudest = 0.35, knock = 0, before = 0;
   return {
@@ -95,7 +121,6 @@ export async function createEar() {
       if (peak > 0.05 && onset(low, now)) knock = 1; else knock *= Math.exp(-(now - before) / 190);
       before = now;
       return { bars, pulse: knock, quiet: peak < 0.05 };
-    },
-    stop() { stream.getTracks().forEach((track) => track.stop()); context.close(); }
+    }
   };
 }

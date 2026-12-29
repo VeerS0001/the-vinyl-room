@@ -1,7 +1,7 @@
 // Decides when a record gets changed. Skipping quickly only ever fetches the latest one.
 
 /** The same pressing, whichever device reported it. */
-export const recordKey = (view) => (view ? `${view.title}\n${view.artist}\n${view.album}` : "");
+export const recordKey = (view) => (view ? view.pressing || `${view.title}\n${view.artist}\n${view.album}` : "");
 
 /** machine(): the radio, laptop or stereo, when that's what plays; null for the turntable.
     onDown(view): that record is on the platter now, and the needle may drop. */
