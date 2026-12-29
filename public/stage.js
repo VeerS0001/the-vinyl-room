@@ -1,0 +1,261 @@
+// A live 3D layer over the photograph, seen through the same camera that took it.
+// It holds the hand that changes the record, and whatever else wanders through.
+// Units are decimetres; x is right, y is up, z comes towards the viewer.
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { createHand } from "./hand.js";
+import { grooves, sheen, label } from "./paint.js";
+
+export const ease = {
+  linear: (t) => t,
+  in: (t) => t * t * t,
+  out: (t) => 1 - (1 - t) ** 3,
+  soft: (t) => t * t * (3 - 2 * t),
+  both: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2)
+};
+
+const toStage = ([x, y, z]) => new THREE.Vector3(x * 10, z * 10, -y * 10);
+const HAND_SIZE = 1.12;
+const RIM = 0.16; // where on the record's edge the hand takes hold, in radians right of front
+
+export function createStage(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
+  renderer.setClearColor(0, 0);
+  renderer.toneMapping = THREE.AgXToneMapping; // the photographs were developed with AgX too
+  renderer.toneMappingExposure = 1.15;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const environment = new THREE.PMREMGenerator(renderer);
+  scene.environment = environment.fromScene(new RoomEnvironment(), 0.035).texture;
+  scene.environmentIntensity = 0.16;
+  const camera = new THREE.PerspectiveCamera(22, 1, 0.5, 80);
+
+  /* ---------- Light, placed where it stood for the photographs ---------- */
+
+  const daylight = new THREE.DirectionalLight("#ffd1a3", 1.5);
+  daylight.position.set(-11, 13.5, 15);
+  const above = new THREE.SpotLight("#ffc78c", 260, 0, 0.5, 1, 2);
+  above.castShadow = true;
+  above.shadow.mapSize.set(2048, 2048);
+  above.shadow.radius = 9;
+  above.shadow.bias = -0.0008;
+  above.shadow.normalBias = 0.03;
+  const lamp = new THREE.PointLight("#ff8a35", 46, 0, 2);
+  scene.add(daylight, above, above.target, lamp, new THREE.HemisphereLight("#a88a70", "#6b3217", 0.5));
+
+  /* ---------- Stand-ins for the photographed furniture: they only catch shadows ---------- */
+
+  const shade = new THREE.ShadowMaterial({ color: "#170802", opacity: 0.5 });
+  const standIn = (geometry, order) => {
+    const mesh = new THREE.Mesh(geometry, shade);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = order;
+    scene.add(mesh);
+    return mesh;
+  };
+  shade.depthWrite = true;
+  const platter = standIn(new THREE.CylinderGeometry(1.49, 1.49, 0.2, 96), -3);
+  const plinth = standIn(new THREE.BoxGeometry(4.4, 1, 3.52), -2);
+  const table = standIn(new THREE.PlaneGeometry(34, 13.5).rotateX(-Math.PI / 2), -1);
+  table.position.z = 2.45;
+
+  /* ---------- The record ---------- */
+
+  const R = 1.505;
+  const record = new THREE.Group(), disc = new THREE.Group();
+  record.add(disc);
+  const grooveMap = grooves([0.85, 0.741, 0.641, 0.532]);
+  const vinyl = new THREE.MeshStandardMaterial({ map: grooveMap, color: "#c9a88c", roughness: 0.42, envMapIntensity: 0.6 });
+  const edge = new THREE.MeshStandardMaterial({ color: "#0c0b0b", roughness: 0.35 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.02, 160), [edge, vinyl, vinyl]);
+  const paper = new THREE.MeshStandardMaterial({ roughness: 0.75 });
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.5, 72).rotateX(-Math.PI / 2), paper);
+  face.position.y = 0.013;
+  const back = new THREE.Mesh(new THREE.CircleGeometry(0.5, 72).rotateX(Math.PI / 2), paper);
+  back.position.y = -0.013;
+  const hole = new THREE.Mesh(new THREE.CircleGeometry(0.036, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#050302" }));
+  hole.position.y = 0.015;
+  disc.add(body, face, back, hole);
+  const glint = new THREE.Mesh(new THREE.PlaneGeometry(R * 2, R * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({
+    map: sheen(), transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  glint.position.y = 0.0125;
+  record.add(glint);
+  body.castShadow = body.receiveShadow = face.receiveShadow = true;
+  record.visible = false;
+
+  const hand = createHand();
+  hand.group.scale.setScalar(HAND_SIZE);
+  hand.group.visible = false;
+  hand.group.add(record);
+  scene.add(hand.group);
+
+  /* ---------- Poses, worked out from where the record sits in this photograph ---------- */
+
+  const poses = {};
+  function pose(name, at, [x, y, z], [pitch, yaw, roll]) {
+    poses[name] = {
+      position: at.clone().add(new THREE.Vector3(x, y, z)),
+      quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, roll, "YXZ"))
+    };
+  }
+  function place(space) {
+    const middle = toStage(space.spindle);
+    const rim = middle.clone().add(new THREE.Vector3(Math.sin(RIM) * R, 0, Math.cos(RIM) * R));
+    pose("grip", rim, [0.0, 0.5, -0.057], [-0.1, 0.3, 0]);
+    pose("hover", rim, [0.3, 1.25, 0.95], [-0.2, 0.36, -0.06]);
+    pose("lift", rim, [0.1, 1.45, 0.4], [0.03, 0.33, -0.05]);
+    pose("show", rim, [0.05, 1.75, 0.55], [0.5, 0.26, -0.1]);
+    pose("away", rim, [6.4, 1.3, 5.4], [0.12, 0.85, -0.3]);
+    const { position, quaternion } = poses.grip;
+    const held = new THREE.Matrix4().compose(position, quaternion, new THREE.Vector3().setScalar(HAND_SIZE)).invert()
+      .multiply(new THREE.Matrix4().makeTranslation(middle.x, middle.y - 0.008, middle.z));
+    held.decompose(record.position, record.quaternion, record.scale);
+
+    platter.position.set(middle.x, middle.y - 0.125, middle.z);
+    plinth.position.copy(toStage(space.plinth)).setY(space.deck * 10 - 0.5);
+    above.position.set(middle.x - 1.6, 10.8, middle.z - 1.4);
+    above.target.position.copy(middle);
+    lamp.position.copy(toStage(space.lamp));
+  }
+
+  /* ---------- Time: one clock for everything live, stopped when nothing moves ---------- */
+
+  const moves = new Set(), actors = new Set();
+  let running = false, last = 0;
+  /** Runs step(0..1) over some seconds. */
+  const tween = (seconds, step, curve = ease.both) => new Promise((done) => {
+    moves.add({ t: 0, seconds, step, curve, done });
+    wake();
+  });
+  const wait = (seconds) => tween(seconds, () => {}, ease.linear);
+  function wake() {
+    if (running) return;
+    running = true;
+    last = performance.now();
+    requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    const dt = Math.min(0.1, Math.max(0, now - last) / 1000);
+    last = now;
+    for (const move of [...moves]) {
+      move.t = Math.min(1, move.t + dt / move.seconds);
+      move.step(move.curve(move.t));
+      if (move.t === 1) { moves.delete(move); move.done(); }
+    }
+    for (const actor of actors) actor(dt, now / 1000);
+    renderer.render(scene, camera);
+    running = moves.size + actors.size > 0;
+    // Finishing one move often starts the next, a moment later.
+    if (running) requestAnimationFrame(tick); else setTimeout(() => { if (!running) renderer.render(scene, camera); }, 0);
+  }
+
+  /* ---------- Changing the record ---------- */
+
+  const travel = (from, to, seconds, curve, arc = 0) => tween(seconds, (t) => {
+    hand.group.position.lerpVectors(poses[from].position, poses[to].position, t);
+    hand.group.position.y += Math.sin(t * Math.PI) * arc;
+    hand.group.quaternion.slerpQuaternions(poses[from].quaternion, poses[to].quaternion, t);
+  }, curve);
+  const grip = (from, to, seconds) => tween(seconds, (t) => hand.setGrip(from + (to - from) * t), ease.soft);
+  function press(source, turn) {
+    paper.map?.dispose();
+    paper.map = label(source);
+    paper.needsUpdate = true;
+    disc.rotation.y = -turn;
+  }
+
+  // Small things a hand might do before it goes. One is picked at random each time.
+  const flourishes = [
+    async () => {},
+    async () => { // a ripple of the fingers
+      await tween(0.95, (t) => ["index", "middle", "ring", "pinky"].forEach((name, i) => {
+        hand.bone[`${name}0`].rotation.x = -0.16 + Math.sin(t * Math.PI * 4 - i * 0.8) * 0.32 * Math.sin(t * Math.PI);
+      }), ease.linear);
+    },
+    async () => { // two taps on the air
+      const y = hand.group.position.y;
+      await tween(0.6, (t) => {
+        const tap = Math.abs(Math.sin(t * Math.PI * 2));
+        hand.group.position.y = y - tap * 0.18;
+        hand.bone.index0.rotation.x = -0.12 - tap * 0.4;
+      }, ease.linear);
+    },
+    async () => { // a small wave
+      const from = hand.group.quaternion.clone(), turn = new THREE.Quaternion(), axis = new THREE.Vector3(0, 0, 1);
+      await tween(0.8, (t) => {
+        hand.group.quaternion.copy(from).multiply(turn.setFromAxisAngle(axis, Math.sin(t * Math.PI * 4) * 0.16));
+      }, ease.linear);
+    }
+  ];
+
+  /** The hand comes in, takes the record off and carries it away. */
+  async function take(source, turn, onGrip) {
+    press(source, turn);
+    hand.setGrip(0);
+    record.visible = false;
+    hand.group.visible = true;
+    await travel("away", "hover", 0.8, ease.out, 0.2);
+    await Promise.all([travel("hover", "grip", 0.45, ease.soft), grip(0, 1, 0.5)]);
+    record.visible = true;
+    onGrip();
+    await travel("grip", "lift", 0.42, ease.soft);
+    if (Math.random() < 0.4) { // sometimes it tips the record to catch the light
+      await travel("lift", "show", 0.42, ease.soft);
+      await travel("show", "away", 0.75, ease.in, 0.2);
+    } else {
+      await travel("lift", "away", 0.75, ease.in, 0.2);
+    }
+  }
+  /** The hand brings another record and sets it down. */
+  async function bring(source, onSet) {
+    press(source, 0);
+    hand.setGrip(1);
+    record.visible = hand.group.visible = true;
+    await travel("away", "lift", 0.95, ease.out, 0.25);
+    await travel("lift", "grip", 0.5, ease.both);
+    onSet();
+    await wait(0.06);
+    record.visible = false;
+    await Promise.all([grip(1, 0, 0.3), wait(0.08).then(() => travel("grip", "hover", 0.45, ease.soft))]);
+  }
+  async function leave() {
+    await flourishes[Math.floor(Math.random() * flourishes.length)]();
+    hand.setGrip(0);
+    await travel("hover", "away", 0.75, ease.in, 0.15);
+    hand.group.visible = false;
+  }
+
+  let size = [1, 1], geometry = null;
+  return {
+    THREE, scene, camera, renderer, tween, wait, take, bring, leave, hand, poses, record, toStage,
+    get size() { return size; },
+    get space() { return geometry?.space; },
+    /** Lines the camera up with the part of the photograph that is on screen. */
+    setView({ geometry: next, view }) {
+      geometry = next;
+      const { space, size: [pw, ph] } = next;
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      size = [width, height];
+      renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+      renderer.setSize(width, height, false);
+      camera.fov = space.fovY;
+      camera.aspect = pw / ph;
+      camera.position.copy(toStage(space.camera));
+      camera.lookAt(toStage(space.target));
+      camera.setViewOffset(pw, ph, view.x * pw, view.y * ph, view.w * pw, view.h * ph);
+      camera.updateMatrixWorld();
+      place(space);
+      renderer.render(scene, camera);
+    },
+    /** Adds something that moves every frame. Returns a function that removes it. */
+    act(object, step) {
+      if (object) scene.add(object);
+      actors.add(step);
+      wake();
+      return () => { actors.delete(step); if (object) scene.remove(object); };
+    }
+  };
+}

@@ -90,3 +90,14 @@ test("errors carry status, reason and retry time", async () => {
   await assert.rejects(spotify.api("/me/player/play", "PUT"), { status: 404, reason: "NO_ACTIVE_DEVICE" });
   await assert.rejects(spotify.api("/me/player"), { status: 429, retryAfter: 7 });
 });
+
+test("a tab that waited for another tab's refresh uses its token", async () => {
+  const kept = new Map([["spotify_access_token", "old"], ["spotify_refresh_token", "once"], ["spotify_expires_at", "0"]]);
+  const storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+  const spotify = createSpotify({
+    clientId: "cid", redirectUri: "http://127.0.0.1:3000/", storage, now: () => 1000,
+    fetch: () => assert.fail("the refresh token must not be used twice"),
+    lock: async (task) => { storage.setItem("spotify_access_token", "fresh"); storage.setItem("spotify_expires_at", 9e9); return task(); }
+  });
+  assert.equal(await spotify.token(), "fresh");
+});

@@ -1,7 +1,11 @@
 // Spotify sign-in (Authorization Code with PKCE) and Web API requests.
 
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
-const SCOPES = "user-read-currently-playing user-read-playback-state user-modify-playback-state";
+const SCOPES = [
+  "streaming", "user-read-email", "user-read-private", // playing in the page itself
+  "user-read-currently-playing", "user-read-playback-state", "user-modify-playback-state",
+  "user-library-read", "user-read-recently-played", "playlist-read-private", "playlist-read-collaborative" // choosing a record
+].join(" ");
 const KEYS = ["spotify_access_token", "spotify_refresh_token", "spotify_expires_at"];
 
 export class SpotifyError extends Error {
@@ -19,7 +23,8 @@ function base64url(bytes) {
 const randomString = (length) => base64url(crypto.getRandomValues(new Uint8Array(length)));
 const parseJson = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
-export function createSpotify({ clientId, redirectUri, fetch, storage, now = Date.now }) {
+/** lock: runs one refresh at a time across tabs, since a refresh token may only work once. */
+export function createSpotify({ clientId, redirectUri, fetch, storage, now = Date.now, lock = (task) => task() }) {
   let refreshing = null;
 
   const signOut = () => KEYS.forEach((key) => storage.removeItem(key));
@@ -46,7 +51,10 @@ export function createSpotify({ clientId, redirectUri, fetch, storage, now = Dat
 
   // One refresh at a time: refresh tokens can be single-use.
   function refresh() {
-    refreshing ||= (async () => {
+    const stale = storage.getItem("spotify_access_token");
+    refreshing ||= Promise.resolve(lock(async () => {
+      // Another tab may have done it while this one waited.
+      if (storage.getItem("spotify_access_token") !== stale && !expired()) return;
       const token = storage.getItem("spotify_refresh_token");
       if (!token) { signOut(); throw new SpotifyError(401); }
       try {
@@ -55,7 +63,7 @@ export function createSpotify({ clientId, redirectUri, fetch, storage, now = Dat
         if (error.status === 400 || error.status === 401) { signOut(); throw new SpotifyError(401); }
         throw error;
       }
-    })().finally(() => { refreshing = null; });
+    })).finally(() => { refreshing = null; });
     return refreshing;
   }
 
@@ -92,11 +100,20 @@ export function createSpotify({ clientId, redirectUri, fetch, storage, now = Dat
     return true;
   }
 
-  async function api(path, method = "GET") {
+  /** A working access token, for Spotify's own player. */
+  async function token() {
+    if (!isConnected()) { signOut(); throw new SpotifyError(401); }
+    if (expired()) await refresh();
+    return storage.getItem("spotify_access_token");
+  }
+
+  async function api(path, method = "GET", body) {
     if (!isConnected()) { signOut(); throw new SpotifyError(401); }
     if (expired()) await refresh();
     const send = () => fetch(`https://api.spotify.com/v1${path}`, {
-      method, headers: { Authorization: `Bearer ${storage.getItem("spotify_access_token")}` }
+      method,
+      headers: { Authorization: `Bearer ${storage.getItem("spotify_access_token")}`, ...(body && { "Content-Type": "application/json" }) },
+      ...(body && { body: JSON.stringify(body) })
     });
     let response = await send();
     if (response.status === 401) {
@@ -113,5 +130,5 @@ export function createSpotify({ clientId, redirectUri, fetch, storage, now = Dat
     return data;
   }
 
-  return { isConnected, loginUrl, finishLogin, api };
+  return { isConnected, loginUrl, finishLogin, signOut, token, api };
 }

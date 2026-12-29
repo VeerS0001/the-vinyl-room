@@ -11,6 +11,7 @@ export function toView(data) {
   if (!item) return null;
   return {
     id: item.id || item.uri || item.name,
+    uri: item.uri || "",
     title: item.name || "Unknown track",
     artist: (item.artists || []).map((a) => a.name).join(", ") || "Unknown artist",
     mainArtist: item.artists?.[0]?.name || "",
@@ -20,6 +21,19 @@ export function toView(data) {
     durationMs: item.duration_ms || 0,
     progressMs: data.progress_ms || 0,
     isPlaying: Boolean(data.is_playing)
+  };
+}
+
+/** The same, from the player running in this page. */
+export function viewFromPlayer(state) {
+  const item = state?.track_window?.current_track;
+  if (!item) return null;
+  const largest = [...(item.album?.images || [])].sort((a, b) => (b.width || 0) - (a.width || 0));
+  return {
+    ...toView({ item: { ...item, album: { ...item.album, images: largest }, duration_ms: state.duration }, progress_ms: state.position, is_playing: !state.paused }),
+    here: true,
+    shuffle: Boolean(state.shuffle),
+    repeat: state.repeat_mode || 0
   };
 }
 
@@ -43,13 +57,13 @@ export function nextPollDelay(view, { hidden = false, retryAfter = 0 } = {}) {
 
 export function errorMessage(error) {
   const { status, reason } = error || {};
-  if (reason === "NO_ACTIVE_DEVICE") return "No active device. Open Spotify, play a song, then try again.";
+  if (reason === "NO_ACTIVE_DEVICE") return "Nothing is playing yet. Choose a record first.";
   if (reason === "PREMIUM_REQUIRED") return "Spotify Premium is needed to control playback.";
   if (status === 401) return "Your Spotify session ended. Please connect again.";
   if (status === 403) {
     return reason
       ? "Spotify doesn't allow that right now."
-      : "Spotify refused access. Check this account is added to your app and the app owner has Premium.";
+      : "Spotify hasn't let this account in yet. Ask the site's owner to add you to the app.";
   }
   if (status === 429) return "Spotify asked us to wait a moment.";
   if (error?.name === "TypeError") return "Can't reach Spotify. Check your connection.";

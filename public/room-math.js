@@ -44,3 +44,14 @@ export function armTarget({ swing, drop, track }, engaged, progress) {
 
 export const stepTowards = (from, to, step) =>
   Math.abs(to - from) <= step ? to : from + Math.sign(to - from) * step;
+
+/** Where a point in the modelled room (metres; x right, y away, z up) lands in the photograph. */
+export function project({ size: [pw, ph], space: { camera, target, fovY } }, point) {
+  const minus = (a, b) => a.map((v, i) => v - b[i]);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const unit = (a) => a.map((v) => v / Math.hypot(...a));
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const ahead = unit(minus(target, camera)), right = unit(cross(ahead, [0, 0, 1])), up = cross(right, ahead);
+  const from = minus(point, camera), scale = 0.5 / Math.tan((fovY * Math.PI) / 360) / dot(from, ahead);
+  return [0.5 + (dot(from, right) * scale * ph) / pw, 0.5 - dot(from, up) * scale];
+}

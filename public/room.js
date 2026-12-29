@@ -1,6 +1,6 @@
 // Draws the listening room: photographs of a 3D scene, with the live album cover,
 // turning record and moving tonearm composited in the photographs' own light.
-import { homography, pickLayout, placeView, armTarget, stepTowards } from "./room-math.js";
+import { homography, pickLayout, placeView, armTarget, stepTowards, project } from "./room-math.js";
 
 const VERTEX = `#version 300 es
 in vec2 a; out vec2 screen;
@@ -9,10 +9,11 @@ void main() { screen = a * .5 + .5; screen.y = 1. - screen.y; gl_Position = vec4
 const FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 screen; out vec4 color;
-uniform sampler2D dark, light, arm, coverA, coverB, paper;
+uniform sampler2D dark, light, arm, coverA, coverB, paper, bare;
 uniform mat3 toSleeve, toRecord, toPaper;
-uniform vec4 view, armBox;
-uniform float fade, turn, labelRadius, seed, hasPaper;
+uniform vec4 view, armBox, bareBox;
+uniform float fade, turn, labelRadius, seed, hasPaper, lifted, dim, aspect, horizon;
+uniform vec2 lamp, beam, ball; // lamp: where it stands. beam, ball: position or time, then strength
 uniform vec2 pixels;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -27,23 +28,49 @@ float inside(vec2 uv) {
   vec2 e = clamp(d / w + .5, 0., 1.);
   return e.x * e.y;
 }
+// How much of a cropped photograph to use here, feathered at its border
+float within(vec2 b, float soft) {
+  vec2 m = min(b, 1. - b);
+  return smoothstep(0., soft, m.x) * smoothstep(0., soft, m.y);
+}
+// Light thrown through a window with four panes
+float panes(vec2 q) {
+  q.x += q.y * .28;
+  vec2 cell = abs(fract(q * vec2(2.)) - .5), on = step(abs(q - .5), vec2(.5));
+  vec2 pane = 1. - smoothstep(.34, .5, cell);
+  return pane.x * pane.y * on.x * on.y;
+}
+// Spots from a turning mirror ball
+vec3 spots(vec2 q, float time) {
+  q.x += time * .055;
+  q *= 7.5;
+  vec2 cell = floor(q);
+  q -= cell + .5 + (vec2(hash(cell), hash(cell + 7.)) - .5) * .5;
+  float size = .13 + hash(cell + 3.) * .09;
+  float spot = 1. - smoothstep(size * .45, size, length(q * vec2(1., 1.25)));
+  float hue = hash(cell + 11.);
+  return spot * (hue < .3 ? vec3(1., .55, .35) : hue < .5 ? vec3(.5, .75, 1.) : vec3(1., .92, .74));
+}
 vec3 art(vec2 uv) { return mix(texture(coverA, uv).rgb, texture(coverB, uv).rgb, fade); }
 
 void main() {
   vec2 p = view.xy + screen * view.zw;
-  vec3 base = texture(dark, p).rgb;
-  vec3 lit = max(texture(light, p).rgb - base, 0.);
-  vec3 scene = base;
+  vec3 pressed = texture(dark, p).rgb;
+  vec3 lit = max(texture(light, p).rgb - pressed, 0.);
+
+  // With the record lifted off, the bare platter shows
+  vec2 o = (p - bareBox.xy) / bareBox.zw;
+  float off = lifted * within(o, .03);
+  vec3 scene = off > 0. ? mix(pressed, texture(bare, clamp(o, 0., 1.)).rgb, off) : pressed;
 
   // Tonearm frame, feathered at its border
   vec2 b = (p - armBox.xy) / armBox.zw;
   float inArm = 0., armHere = 0.;
   if (b.x > 0. && b.y > 0. && b.x < 1. && b.y < 1.) {
-    vec2 m = min(b, 1. - b);
-    inArm = smoothstep(0., .03, m.x) * smoothstep(0., .03, m.y);
+    inArm = within(b, .03);
     vec3 withArm = texture(arm, b).rgb;
-    armHere = smoothstep(.02, .07, length(withArm - base)) * inArm;
-    scene = mix(base, withArm, inArm);
+    armHere = smoothstep(.02, .07, length(withArm - pressed)) * inArm;
+    scene = mix(scene, withArm, mix(inArm, armHere, off));
   }
 
   // Record: the reflections stay still while the pressing's small flaws travel through them
@@ -56,7 +83,7 @@ void main() {
     float warp = noise(dir * 1.7 + 4.) * .6 + noise(dir * 5. + r * 2.) * .4 - .5;
     float cell = hash(floor(spun * 170.));
     float dust = step(.9994, cell) * smoothstep(.985, .9, r);
-    scene *= 1. + (warp * .42 + dust * 1.6) * (1. - armHere);
+    scene *= 1. + (warp * .42 + dust * 1.6) * (1. - armHere) * (1. - off);
   }
 
   // What the light falls on: the cover, the label, or their colour bouncing around the room
@@ -72,7 +99,8 @@ void main() {
     printed *= 1. - .35 * smoothstep(.016, .0, abs(l - .335));
     ink = mix(ink, printed, onLabel);
   }
-  scene += lit * ink * (1. - armHere * onLabel);
+  float onRecord = 1. - smoothstep(.99, 1.01, r);
+  scene += lit * ink * (1. - armHere * onLabel) * (1. - off * onRecord);
 
   // Handwriting on the liner notes
   if (hasPaper > .5) {
@@ -80,6 +108,13 @@ void main() {
     float on = inside(sheet);
     if (on > 0.) scene *= mix(vec3(1.), texture(paper, sheet).rgb, on);
   }
+
+  // Passing moods: the lamp falters, a car goes by, someone sets a mirror ball turning
+  vec2 away = (p - lamp) * vec2(aspect, 1.);
+  scene *= 1. - dim * (.36 + .5 / (1. + dot(away, away) * 6.)) * vec3(.9, 1., 1.12);
+  float wall = 1. - smoothstep(horizon - .04, horizon + .02, p.y);
+  if (beam.y > 0.) scene *= 1. + beam.y * panes((p - vec2(beam.x, horizon - .5)) / vec2(.62 / aspect, .44)) * mix(.12, 1., wall) * vec3(1., .9, .72);
+  if (ball.y > 0.) scene *= 1. - ball.y * .34 + ball.y * 1.25 * spots(p * vec2(aspect, 1.), ball.x) * mix(.6, 1., wall);
 
   // Lens falloff and film grain
   vec2 v = screen - .5;
@@ -147,10 +182,10 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
   gl.enableVertexAttribArray(gl.getAttribLocation(program, "a"));
   gl.vertexAttribPointer(gl.getAttribLocation(program, "a"), 2, gl.FLOAT, false, 0, 0);
   const uniform = (name) => gl.getUniformLocation(program, name);
-  const at = Object.fromEntries(["toSleeve", "toRecord", "toPaper", "view", "armBox", "fade", "turn", "labelRadius", "seed", "pixels", "hasPaper"].map((n) => [n, uniform(n)]));
+  const at = Object.fromEntries(["toSleeve", "toRecord", "toPaper", "view", "armBox", "fade", "turn", "labelRadius", "seed", "pixels", "hasPaper", "bareBox", "lifted", "dim", "aspect", "horizon", "lamp", "beam", "ball"].map((n) => [n, uniform(n)]));
 
   const sharp = gl.getExtension("EXT_texture_filter_anisotropic");
-  const units = ["dark", "light", "arm", "coverA", "coverB", "paper"];
+  const units = ["dark", "light", "arm", "coverA", "coverB", "paper", "bare"];
   const textures = {};
   units.forEach((name, unit) => {
     textures[name] = gl.createTexture();
@@ -171,7 +206,8 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
 
   const state = {
     layout: null, geometry: null, frames: [], frame: 0, shownFrame: -1, decoding: false,
-    playing: false, loaded: false, progress: 0, speed: 0, turn: 0.6, fade: 1, seed: 1, last: 0, running: false
+    playing: false, loaded: false, progress: 0, speed: 0, turn: 0.6, fade: 1, seed: 1, last: 0, running: false,
+    held: false, lifted: 0, settled: [], light: { dim: 0, beam: [0, 0], ball: [0, 0] }
   };
   const blank = plainSleeve();
   upload("coverA", blank, true);
@@ -187,19 +223,27 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
     const geometry = await (await fetch(`room/${name}.json`)).json();
     const { swing, drop, track } = geometry.arm;
     const total = swing + drop + track;
-    const [dark, light, first] = await Promise.all([
-      loadImage(`room/${name}-dark.webp`), loadImage(`room/${name}-light.webp`), loadImage(`room/${name}-arm-00.webp`)
+    const [dark, light, first, bare] = await Promise.all([
+      loadImage(`room/${name}-dark.webp`), loadImage(`room/${name}-light.webp`), loadImage(`room/${name}-arm-00.webp`), loadImage(`room/${name}-bare.webp`)
     ]);
     if (state.layout !== name) return;
     state.geometry = geometry;
     upload("dark", dark, true);
     upload("light", light, true);
     upload("arm", first);
+    upload("bare", bare);
     state.frames = [];
     state.frame = state.shownFrame = 0;
     const [w, h] = geometry.size;
     const [x, y, bw, bh] = geometry.arm.box;
     gl.uniform4f(at.armBox, x / w, y / h, bw / w, bh / h);
+    const [ox, oy, ow, oh] = geometry.bareBox;
+    gl.uniform4f(at.bareBox, ox / w, oy / h, ow / w, oh / h);
+    gl.uniform1f(at.aspect, w / h);
+    state.lamp = project(geometry, geometry.space.lamp);
+    state.horizon = project(geometry, [0, geometry.space.wall, name === "tall" ? 0.15 : 0])[1];
+    gl.uniform2fv(at.lamp, state.lamp);
+    gl.uniform1f(at.horizon, state.horizon);
     gl.uniform1f(at.labelRadius, geometry.labelRadius);
     gl.uniformMatrix3fv(at.toSleeve, true, homography(geometry.sleeve));
     gl.uniformMatrix3fv(at.toRecord, true, homography(geometry.record));
@@ -244,7 +288,8 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
     const view = placeView(width, height, state.geometry);
     gl.uniform4f(at.view, view.x, view.y, view.w, view.h);
     gl.uniform2f(at.pixels, canvas.width, canvas.height);
-    onView?.({ layout: state.layout, toScreen: ([x, y]) => [((x - view.x) / view.w) * width, ((y - view.y) / view.h) * height], geometry: state.geometry });
+    const toScreen = ([x, y]) => [((x - view.x) / view.w) * width, ((y - view.y) / view.h) * height];
+    onView?.({ layout: state.layout, toScreen, geometry: state.geometry, view, lamp: state.lamp, horizon: toScreen([0, state.horizon]) });
     wake();
   }
 
@@ -255,25 +300,31 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
     state.last = now;
 
     // A heavy platter takes a moment to reach speed, and to stop
-    const goal = state.playing && !reducedMotion ? REVOLUTION : 0;
-    state.speed += (goal - state.speed) * (1 - Math.exp(-dt / (goal ? 0.45 : 0.3)));
+    const goal = state.playing && !state.held && !reducedMotion ? REVOLUTION : 0;
+    state.speed += (goal - state.speed) * (1 - Math.exp(-dt / (goal ? 0.45 : state.held ? 0.12 : 0.3)));
     if (!goal && state.speed < 0.02) state.speed = 0;
     state.turn = (state.turn + state.speed * dt) % (Math.PI * 2);
 
-    const target = armTarget(state.geometry.arm, state.engaged, state.progress);
-    state.frame = reducedMotion ? target : stepTowards(state.frame, target, dt * FRAMES_PER_SECOND);
+    const target = armTarget(state.geometry.arm, state.engaged && !state.held, state.progress);
+    state.frame = reducedMotion ? target : stepTowards(state.frame, target, dt * FRAMES_PER_SECOND * (state.held ? 2.2 : 1));
     showArmFrame(Math.round(state.frame));
 
     state.fade = Math.min(1, state.fade + dt / 0.9);
     const tick = Math.floor(now / 70);
     if (!reducedMotion && state.speed) state.seed = (tick * 0.37) % 17;
 
-    gl.uniform1f(at.turn, state.turn);
+    if (state.held && !state.speed && Math.round(state.frame) === 0) state.settled.splice(0).forEach((done) => done());
+
+    gl.uniform1f(at.turn, -state.turn); // clockwise, seen from above
+    gl.uniform1f(at.lifted, state.lifted);
+    gl.uniform1f(at.dim, state.light.dim);
+    gl.uniform2fv(at.beam, state.light.beam);
+    gl.uniform2fv(at.ball, state.light.ball);
     gl.uniform1f(at.fade, state.fade * state.fade * (3 - 2 * state.fade));
     gl.uniform1f(at.seed, state.seed);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    const moving = state.speed || goal || state.fade < 1 || Math.round(state.frame) !== target;
+    const moving = state.speed || goal || state.fade < 1 || Math.round(state.frame) !== target || state.settled.length;
     if (moving) wake();
   }
 
@@ -298,6 +349,26 @@ export async function createRoom(canvas, { onView, reducedMotion = false } = {})
   }
 
   return {
+    /** The cover or plain sleeve now on show, and how far round its label has turned. */
+    get front() { return front; },
+    get turn() { return state.turn; },
+    /** A picture ready for the sleeve and label: the cover, or a plain sleeve if it can't be had. */
+    pressing: ({ artwork, title, artist }) => (artwork ? loadImage(artwork).catch(() => plainSleeve(title, artist)) : Promise.resolve(plainSleeve(title, artist))),
+    show(source) { coverRequest++; swapCover(source); },
+    /** Sends the tonearm home and stops the platter, so the record can be changed. */
+    hold() {
+      state.held = true;
+      state.last = performance.now();
+      return new Promise((done) => { state.settled.push(done); wake(); });
+    },
+    release() { state.held = false; state.last = performance.now(); wake(); },
+    setLifted(lifted, turn) {
+      state.lifted = lifted;
+      if (turn !== undefined) state.turn = turn;
+      wake();
+    },
+    /** dim: 0 to 1. beam: [where it is, strength]. ball: [seconds, strength]. */
+    setLight(change) { Object.assign(state.light, change); wake(); },
     /** Puts a cover on the sleeve and label. Resolves to false if the image could not be used. */
     async setCover(url, { title, artist } = {}) {
       const mine = ++coverRequest;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatTime, toView, estimateProgress, nextPollDelay, errorMessage, pickDevice } from "../public/player.js";
+import { formatTime, toView, viewFromPlayer, estimateProgress, nextPollDelay, errorMessage, pickDevice } from "../public/player.js";
 
 const data = {
   is_playing: true,
@@ -21,7 +21,7 @@ test("formatTime pads seconds", () => {
 
 test("toView reads title, artists, artwork and year", () => {
   assert.deepEqual(toView(data), {
-    id: "abc", title: "Blue in Green", artist: "Miles Davis, Bill Evans", mainArtist: "Miles Davis", album: "Kind of Blue",
+    id: "abc", uri: "", title: "Blue in Green", artist: "Miles Davis, Bill Evans", mainArtist: "Miles Davis", album: "Kind of Blue",
     year: "1959", artwork: "big.jpg", durationMs: 200000, progressMs: 30000, isPlaying: true
   });
 });
@@ -54,7 +54,7 @@ test("nextPollDelay checks sooner as a song ends and backs off when told to", ()
 });
 
 test("errorMessage explains the common playback failures", () => {
-  assert.match(errorMessage({ status: 404, reason: "NO_ACTIVE_DEVICE" }), /open Spotify/i);
+  assert.match(errorMessage({ status: 404, reason: "NO_ACTIVE_DEVICE" }), /choose a record/i);
   assert.match(errorMessage({ status: 403, reason: "PREMIUM_REQUIRED" }), /Premium/);
   assert.match(errorMessage({ status: 429 }), /wait/i);
   assert.equal(errorMessage(new Error("boom")), "boom");
@@ -66,4 +66,21 @@ test("pickDevice prefers the active device, then the first one that can be contr
   assert.equal(pickDevice([{ id: "x", is_restricted: true }, idle]), "a");
   assert.equal(pickDevice([{ id: null, is_active: true }]), null);
   assert.equal(pickDevice(undefined), null);
+});
+
+test("the player in the page gives the same view as the Web API, with the largest cover", () => {
+  const view = viewFromPlayer({
+    paused: false, position: 5000, duration: 200000, shuffle: true, repeat_mode: 2,
+    track_window: { current_track: {
+      id: "abc", uri: "spotify:track:abc", name: "Blue in Green", artists: [{ name: "Miles Davis" }],
+      album: { name: "Kind of Blue", images: [{ url: "small", width: 64 }, { url: "large", width: 640 }] }
+    } }
+  });
+  assert.equal(view.title, "Blue in Green");
+  assert.equal(view.artwork, "large");
+  assert.equal(view.durationMs, 200000);
+  assert.equal(view.progressMs, 5000);
+  assert.ok(view.isPlaying && view.here && view.shuffle);
+  assert.equal(view.repeat, 2);
+  assert.equal(viewFromPlayer(null), null);
 });

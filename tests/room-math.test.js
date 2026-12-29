@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { homography, pickLayout, placeView, armTarget, stepTowards } from "../public/room-math.js";
+import { homography, pickLayout, placeView, armTarget, stepTowards, project } from "../public/room-math.js";
 
 const apply = (m, [x, y]) => {
   const w = m[6] * x + m[7] * y + m[8];
@@ -44,4 +44,14 @@ test("stepTowards never overshoots", () => {
   assert.equal(stepTowards(0, 10, 3), 3);
   assert.equal(stepTowards(9, 10, 3), 10);
   assert.equal(stepTowards(5, 2, 2), 3);
+});
+
+test("the live camera matches the one that took the photographs", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const layout of ["wide", "tall"]) {
+    const geometry = JSON.parse(await readFile(new URL(`../public/room/${layout}.json`, import.meta.url)));
+    const { spindle: [x, y, z], recordRadius: r } = geometry.space;
+    const corners = [[-r, r], [r, r], [r, -r], [-r, -r]].map(([dx, dy]) => project(geometry, [x + dx, y + dy, z + 0.0004]));
+    corners.forEach((corner, i) => corner.forEach((v, k) => assert.ok(Math.abs(v - geometry.record[i][k]) < 0.0005, `${layout} corner ${i}: ${corner} is not ${geometry.record[i]}`)));
+  }
 });

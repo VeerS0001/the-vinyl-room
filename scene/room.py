@@ -5,6 +5,9 @@ The website shows photographs of this scene. Run with Blender's Python package (
     python room.py --layout wide --mode dark  --out plates          # empty sleeve and label, no tonearm
     python room.py --layout wide --mode light --out plates          # same, with a white sleeve and label
     python room.py --layout wide --mode arm --frames 0-12 --out plates
+    python room.py --layout wide --mode bare  --out plates          # just the platter, with the record lifted off
+
+An installed Blender works too: blender -b --python room.py -- --layout wide --mode bare
 
 dark + light let the page relight any album cover: cover = dark + (light - dark) * artwork.
 Units are metres; x is right, y is away from the camera, z is up.
@@ -21,14 +24,15 @@ from mathutils import Vector
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--layout", choices=["wide", "tall"], default="wide")
-ap.add_argument("--mode", choices=["dark", "light", "arm", "beauty"], default="beauty")
+ap.add_argument("--mode", choices=["dark", "light", "arm", "bare", "beauty"], default="beauty")
 ap.add_argument("--frames", default="0")
 ap.add_argument("--scale", type=float, default=1.0)
 ap.add_argument("--samples", type=int, default=128)
 ap.add_argument("--out", default="plates")
 ap.add_argument("--device", choices=["cpu", "gpu"], default="gpu")
+ap.add_argument("--gpu", choices=["ONEAPI", "CUDA", "OPTIX", "HIP", "METAL"], default="ONEAPI")
 ap.add_argument("--threads", type=int, default=0, help="0 uses every core")
-args = ap.parse_args(sys.argv[1:])
+args = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:])
 # Only the dark plate carries fine detail; the others denoise cleanly from fewer samples.
 args.samples = min(args.samples, {"light": 40, "arm": 20}.get(args.mode, args.samples))
 WIDE = args.layout == "wide"
@@ -347,10 +351,11 @@ def turntable():
           SPINDLE + Vector((0, 0, TOP + 0.002)), SATIN, 256)
     lathe("mat", [(0, 0), (0.144, 0), (0.144, 0.0010), (0, 0.0010)], SPINDLE + Vector((0, 0, TOP + 0.021)), RUBBER, 200)
     e = RECORD_R
-    lathe("record", [(0, 0), (e - 0.0015, 0), (e, 0.0006), (e, 0.0013), (e - 0.0014, 0.0019), (e - 0.004, 0.0015), (0.0520, 0.0015), (0.0505, 0.0019), (0, 0.0019)],
-          SPINDLE + Vector((0, 0, RECORD_Z - 0.0017)), vinyl(), 360, sharp=60)
-    lathe("label", [(0, 0), (LABEL_R - 0.0002, 0), (LABEL_R, 0.0001), (LABEL_R - 0.0002, 0.0003), (0, 0.0003)],
-          SPINDLE + Vector((0, 0, RECORD_Z + 0.0002)), LABEL, 200)
+    if args.mode != "bare":
+        lathe("record", [(0, 0), (e - 0.0015, 0), (e, 0.0006), (e, 0.0013), (e - 0.0014, 0.0019), (e - 0.004, 0.0015), (0.0520, 0.0015), (0.0505, 0.0019), (0, 0.0019)],
+              SPINDLE + Vector((0, 0, RECORD_Z - 0.0017)), vinyl(), 360, sharp=60)
+        lathe("label", [(0, 0), (LABEL_R - 0.0002, 0), (LABEL_R, 0.0001), (LABEL_R - 0.0002, 0.0003), (0, 0.0003)],
+              SPINDLE + Vector((0, 0, RECORD_Z + 0.0002)), LABEL, 200)
     lathe("spindle", [(0, 0), (0.0036, 0), (0.0036, 0.008), (0.0030, 0.0098), (0.0014, 0.0110), (0, 0.0113)],
           SPINDLE + Vector((0, 0, RECORD_Z)), CHROME, 48)
     # Speed knob, lamp and arm-side hardware
@@ -596,10 +601,10 @@ if args.threads:
 if args.device == "gpu":
     prefs = bpy.context.preferences
     cp = prefs.addons["cycles"].preferences
-    cp.compute_device_type = "ONEAPI"
+    cp.compute_device_type = args.gpu
     cp.get_devices()
     for d in cp.devices:
-        d.use = d.type == "ONEAPI"
+        d.use = d.type == args.gpu
     scene.cycles.device = "GPU"
 
 os.makedirs(args.out, exist_ok=True)
@@ -615,23 +620,47 @@ R = RECORD_R
 sp = Vector((SPINDLE.x, SPINDLE.y, RECORD_Z + 0.0004))
 corners["record"] = [sp + Vector(o) for o in ((-R, R, 0), (R, R, 0), (R, -R, 0), (-R, -R, 0))]
 
-# The part of the picture the tonearm (and its shadow) can touch.
-pts = [project(PIVOT + Vector((dx, dy, z))) for dx in (-0.29, 0.075) for dy in (-0.275, 0.095) for z in (TOP, 0.175)]
-grid = 8
 W, H = SIZE
-x0 = max(0, math.floor(min(p[0] for p in pts) * W / grid) * grid)
-x1 = min(W, math.ceil(max(p[0] for p in pts) * W / grid) * grid)
-y0 = max(0, math.floor(min(p[1] for p in pts) * H / grid) * grid)
-y1 = min(H, math.ceil(max(p[1] for p in pts) * H / grid) * grid)
+
+
+def frame(points, grid=8):
+    """The rectangle of the picture, in pixels, that holds these points in the room."""
+    pts = [project(p) for p in points]
+    x0 = max(0, math.floor(min(p[0] for p in pts) * W / grid) * grid)
+    x1 = min(W, math.ceil(max(p[0] for p in pts) * W / grid) * grid)
+    y0 = max(0, math.floor(min(p[1] for p in pts) * H / grid) * grid)
+    y1 = min(H, math.ceil(max(p[1] for p in pts) * H / grid) * grid)
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
+# The part of the picture the tonearm (and its shadow) can touch, and the part the record can.
+arm_box = frame([PIVOT + Vector((dx, dy, z)) for dx in (-0.29, 0.075) for dy in (-0.275, 0.095) for z in (TOP, 0.175)])
+bare_box = frame([SPINDLE + Vector((dx, dy, z)) for dx in (-0.175, 0.175) for dy in (-0.175, 0.175) for z in (TOP, 0.14)])
 
 geometry = {
     "size": [W, H],
     "labelRadius": LABEL_R / RECORD_R,
-    "arm": {"box": [x0, y0, x1 - x0, y1 - y0], "swing": SWING, "drop": DROP, "track": TRACK},
+    "arm": {"box": arm_box, "swing": SWING, "drop": DROP, "track": TRACK},
+    "bareBox": bare_box,
     **{k: [project(p) for p in v] for k, v in corners.items()},
+    # Where things stand, so the page can put a live hand and record into the same space.
+    "space": {
+        "camera": list(cam.location), "target": list(target),
+        "fovY": math.degrees(2 * math.atan((36 if not WIDE else 36 * H / W) / 2 / cam_data.lens)),
+        "spindle": [SPINDLE.x, SPINDLE.y, RECORD_Z], "plinth": list(TT), "deck": TOP,
+        "recordRadius": RECORD_R, "wall": WALL_Y,
+        "lamp": [0.500, 0.195, 0.235] if WIDE else [0.200, 0.335, 0.366],
+    },
 }
 with open(os.path.join(args.out, f"{args.layout}.json"), "w") as f:
     json.dump(geometry, f, indent=1)
+
+
+def crop(box):
+    x, y, w, h = box
+    r.use_border = r.use_crop_to_border = True
+    r.border_min_x, r.border_max_x = x / W, (x + w) / W
+    r.border_min_y, r.border_max_y = 1 - (y + h) / H, 1 - y / H
 
 
 def shoot(path):
@@ -645,11 +674,12 @@ if args.mode == "beauty":
     shoot(os.path.join(args.out, f"{args.layout}-beauty.png"))
 elif args.mode in ("dark", "light"):
     shoot(os.path.join(args.out, f"{args.layout}-{args.mode}.png"))
+elif args.mode == "bare":
+    crop(bare_box)
+    shoot(os.path.join(args.out, f"{args.layout}-bare.png"))
 else:
     lo, _, hi = args.frames.partition("-")
-    r.use_border = r.use_crop_to_border = True
-    r.border_min_x, r.border_max_x = x0 / W, x1 / W
-    r.border_min_y, r.border_max_y = 1 - y1 / H, 1 - y0 / H
+    crop(arm_box)
     arm = tonearm(*arm_pose(int(lo)))
     base = math.atan2(SPINDLE.y - PIVOT.y, SPINDLE.x - PIVOT.x)
     for i in range(int(lo), int(hi or lo) + 1):

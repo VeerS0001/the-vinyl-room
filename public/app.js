@@ -1,10 +1,16 @@
-import { formatTime, toView, estimateProgress, nextPollDelay, errorMessage, pickDevice } from "./player.js";
+import { formatTime, toView, viewFromPlayer, estimateProgress, nextPollDelay, errorMessage, pickDevice } from "./player.js";
 import { createSpotify } from "./spotify.js";
 import { createRoom } from "./room.js";
 import { findLyrics, lineAt } from "./lyrics.js";
+import { createChanger, recordKey } from "./changer.js";
+import { createWebPlayer } from "./webplayer.js";
+import { createLibrary } from "./library.js";
+import { createCrate } from "./crate.js";
+import { demoView } from "./demo.js";
 
 const $ = (id) => document.getElementById(id);
-const state = { view: null, receivedAt: 0, demoPlaying: false, scrubbing: false };
+const state = { view: null, receivedAt: 0, demo: 0, scrubbing: false };
+const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 let toastTimer;
 function toast(message) {
@@ -33,15 +39,19 @@ const spotify = createSpotify({
   clientId: config.spotifyClientId,
   redirectUri: config.spotifyRedirectUri,
   fetch: (...args) => window.fetch(...args),
-  storage: sessionStorage
+  storage: localStorage, // so people who come back are connected straight away
+  lock: (task) => (navigator.locks ? navigator.locks.request("spotify-refresh", task) : task())
 });
 
 /* ---------- Drawing ---------- */
 
-const IDLE = { title: "Put a record on", artist: "Connect Spotify and play a song." };
-const QUIET = { title: "Nothing playing", artist: "Play a song in Spotify and it will appear here." };
+const IDLE = { title: "Put a record on", artist: "Connect Spotify, or press play to look around." };
+const QUIET = { title: "Nothing playing", artist: "Press play to carry on, or choose a record." };
 
 let room = null; // Null until the photographs have loaded; everything else works without it.
+let stage = null; // The live hand and surprises. Null until loaded, or if this browser can't.
+let surprises = null;
+let changeRecord = null;
 let shownSong = "";
 let shownCover = null;
 
@@ -63,7 +73,7 @@ function setSong(title, artist) {
 
 /** Puts the playing album's own cover on the sleeve and label. */
 function setCover(view) {
-  const key = view ? view.artwork || `${view.title}\n${view.artist}` : "";
+  const key = recordKey(view);
   if (key === shownCover) return;
   shownCover = key;
   $("room").setAttribute("aria-label", view
@@ -71,7 +81,7 @@ function setCover(view) {
     : "A turntable on a wooden table, beside an empty record sleeve");
   $("flat-cover").hidden = !view?.artwork || !$("stage").classList.contains("flat");
   if (view?.artwork) $("flat-cover").src = view.artwork;
-  room?.setCover(view?.artwork, view || {});
+  changeRecord?.(view);
   writeNotes(view);
 }
 
@@ -146,7 +156,7 @@ function drawLyrics() {
 }
 
 async function setLyrics(view) {
-  const song = lyrics.on && view ? view.id : null;
+  const song = lyrics.on && view && !view.demo ? view.id : null;
   if (song === lyrics.song) return;
   lyrics.song = song;
   showLyrics(null);
@@ -177,7 +187,7 @@ function drawProgress() {
   const position = estimateProgress(state.view, state.receivedAt, Date.now());
   const ratio = duration ? position / duration : 0;
   // The needle travels from the outer groove to the inner one as the song plays.
-  room?.setNeedle(Boolean(state.view) || state.demoPlaying, ratio);
+  room?.setNeedle(Boolean(state.view), ratio);
   drawLyrics();
   if (state.scrubbing) return;
   $("seek").value = Math.round(ratio * 1000);
@@ -191,7 +201,16 @@ function render() {
   setSong(title, artist);
   setCover(view);
   setLyrics(view);
-  setPlaying(Boolean(view?.isPlaying) || (!spotify.isConnected() && state.demoPlaying));
+  setPlaying(Boolean(view?.isPlaying));
+  crate.setPlaying(view?.uri);
+  // Music on another device can be brought over; shuffle and repeat belong to the player here.
+  $("play-here").hidden = !(view?.isPlaying && !view.here && !view.demo && spotify.isConnected());
+  for (const [id, on] of [["shuffle", view?.shuffle], ["repeat", view?.repeat]]) {
+    $(id).disabled = !view?.here;
+    $(id).setAttribute("aria-pressed", Boolean(on));
+  }
+  $("repeat").classList.toggle("one", view?.repeat === 2);
+  $("repeat").setAttribute("aria-label", ["Repeat", "Repeating the record", "Repeating this song"][view?.repeat || 0]);
   $("duration").textContent = formatTime(view?.durationMs);
   $("seek").disabled = !view?.durationMs;
   drawProgress();
@@ -201,17 +220,49 @@ function showConnection() {
   const connected = spotify.isConnected();
   $("spotify-status").textContent = connected ? "Connected" : "Not connected";
   $("spotify-connect-drawer").textContent = connected ? "Connected" : "Connect Spotify";
-  $("spotify-connect-drawer").disabled = connected;
+  $("spotify-connect-drawer").hidden = connected;
+  $("spotify-disconnect").hidden = !connected;
   $("spotify-connect").hidden = connected;
   $("setup-note").hidden = Boolean(config.spotifyClientId);
+}
+
+let lastView = null;
+
+/** Brings in the live layer. The room is complete without it: covers then just fade over. */
+async function openStage() {
+  if (still.matches) return;
+  try {
+    const [{ createStage }, { createSurprises }] = await Promise.all([import("./stage.js"), import("./surprises.js")]);
+    const made = createStage($("live"));
+    made.setView(lastView);
+    surprises = createSurprises({ stage: made, room, shadows: $("shadows") });
+    surprises.setView(lastView);
+    stage = made;
+    if (surprisesOn()) surprises.start();
+    // For trying things out: open the page with #backstage, then backstage.surprises.play("catShadow").
+    if (location.hash === "#backstage") window.backstage = { stage, surprises, room };
+  } catch (error) {
+    console.warn("The live layer is off:", error);
+  }
+}
+
+const surprisesOn = () => localStorage.getItem("surprises") !== "off";
+function toggleSurprises() {
+  const on = $("surprises-toggle").checked;
+  localStorage.setItem("surprises", on ? "on" : "off");
+  if (on) surprises?.start(); else surprises?.stop();
 }
 
 async function openRoom() {
   try {
     room = await createRoom($("room"), {
-      reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      reducedMotion: still.matches,
       // Keep the lettering lined up with the sleeve in the photograph.
-      onView({ layout, geometry, toScreen }) {
+      onView(view) {
+        const { layout, geometry, toScreen } = view;
+        lastView = view;
+        stage?.setView(view);
+        surprises?.setView(view);
         const [left, top] = toScreen(geometry.sleeve[0]);
         const right = layout === "tall" ? $("stage").clientWidth - 24 : toScreen([0.47, 0])[0];
         const style = $("stage").style;
@@ -230,6 +281,8 @@ async function openRoom() {
         drawLyrics();
       }
     });
+    changeRecord = createChanger({ room, stage: () => stage, canPerform: () => !still.matches && !document.hidden });
+    await openStage();
   } catch (error) {
     console.error(error);
     $("stage").classList.add("flat");
@@ -252,6 +305,9 @@ function report(error) {
 }
 
 function showSignedOut() {
+  web?.stop();
+  web = null;
+  crate.clear();
   state.view = null;
   render();
   showConnection();
@@ -260,9 +316,10 @@ function showSignedOut() {
 async function poll() {
   clearTimeout(pollTimer);
   if (!spotify.isConnected()) {
-    if (state.view) showSignedOut();
+    if (state.view && !state.view.demo) showSignedOut();
     return;
   }
+  if (state.view?.here) return; // The player in this page reports for itself.
   const mine = ++generation;
   let retryAfter = 0;
   try {
@@ -281,6 +338,58 @@ async function poll() {
   if (!spotify.isConnected()) return showSignedOut();
   showConnection();
   pollTimer = setTimeout(poll, nextPollDelay(state.view, { hidden: document.hidden, retryAfter }));
+}
+
+/* ---------- Playing in this page ---------- */
+
+let web = null;
+let volume = Math.min(1, Math.max(0, Number(localStorage.getItem("volume") ?? 0.7) || 0));
+
+function startWebPlayer() {
+  if (web || !spotify.isConnected()) return;
+  web = createWebPlayer({
+    spotify, volume,
+    onReady: () => {},
+    onProblem: toast,
+    onState(player) {
+      const view = viewFromPlayer(player);
+      if (!view && !state.view?.here) return;
+      generation++; // Whatever a poll was about to say is out of date.
+      clearTimeout(pollTimer);
+      state.view = view;
+      state.receivedAt = Date.now();
+      render();
+      if (!view) pollTimer = setTimeout(poll, 800); // It moved to another device; follow it there.
+    }
+  });
+  web.start();
+}
+
+/** Runs something on the player here, with any trouble shown to the listener. */
+async function here(action) {
+  if (!web) startWebPlayer();
+  web.unlock();
+  try { await action(web); return true; } catch (error) {
+    toast(errorMessage(error));
+    if (!spotify.isConnected()) showSignedOut();
+    return false;
+  }
+}
+
+/** Carries on here with the last thing played. With nothing to carry on, opens the crate. */
+async function resumeHere() {
+  await here(async (player) => {
+    try { await player.takeOver(); } catch (error) {
+      if (error.status !== 404) throw error;
+      return openCrate();
+    }
+    setTimeout(() => { if (spotify.isConnected() && !state.view) { toast("Choose a record to play."); openCrate(); } }, 4000);
+  });
+}
+
+async function playFromCrate({ record, song, songs }) {
+  const played = await here((player) => (songs ? player.playSongs(songs) : player.playRecord(record, song)));
+  if (played) closeDrawers(); // so the hand can be seen at work
 }
 
 /** Spotify forgets an idle device; if Play finds none active, wake one that is open. */
@@ -322,38 +431,73 @@ async function command(path, method, expected) {
 
 function togglePlayback() {
   if (!spotify.isConnected()) {
-    state.demoPlaying = !state.demoPlaying;
-    render();
-    if (state.demoPlaying) toast("Just spinning for show. Connect Spotify to play music.");
-    return;
+    if (!state.view) {
+      toast("Just spinning for show. Connect Spotify to hear your music.");
+      return showDemo(state.demo);
+    }
+    state.view = { ...state.view, progressMs: estimateProgress(state.view, state.receivedAt, Date.now()), isPlaying: !state.view.isPlaying };
+    state.receivedAt = Date.now();
+    return render();
   }
-  const playing = Boolean(state.view?.isPlaying);
-  command(`/me/player/${playing ? "pause" : "play"}`, "PUT", { isPlaying: !playing });
+  if (state.view?.here) return here((player) => player.toggle());
+  if (state.view?.isPlaying) return command("/me/player/pause", "PUT", { isPlaying: false });
+  resumeHere();
+}
+
+function showDemo(index) {
+  state.demo = index;
+  state.view = demoView(index);
+  state.receivedAt = Date.now();
+  render();
 }
 
 function skip(direction) {
-  if (!spotify.isConnected()) return toast("Connect Spotify to change songs.");
+  if (!spotify.isConnected()) return showDemo(state.demo + (direction === "next" ? 1 : -1));
+  if (state.view?.here) return here((player) => player[direction]());
   command(`/me/player/${direction}`, "POST");
 }
 
-function openDrawer() {
-  $("settings-drawer").classList.add("open");
-  $("settings-drawer").inert = false;
+const drawers = ["settings-drawer", "crate"];
+let openedFrom = null;
+function openDrawer(id) {
+  if (!$(id).inert) return;
+  closeDrawers();
+  openedFrom = document.activeElement;
+  $(id).classList.add("open");
+  $(id).inert = false;
   $("drawer-backdrop").classList.add("show");
 }
-function closeDrawer() {
-  $("settings-drawer").classList.remove("open");
-  $("settings-drawer").inert = true;
+function closeDrawers() {
+  for (const id of drawers) {
+    $(id).classList.remove("open");
+    $(id).inert = true;
+  }
   $("drawer-backdrop").classList.remove("show");
+  openedFrom?.focus?.({ preventScroll: true });
+  openedFrom = null;
 }
+function openCrate() {
+  if (!spotify.isConnected()) return connect();
+  openDrawer("crate");
+  crate.open();
+  if (matchMedia("(pointer: fine)").matches) $("crate-search").focus();
+}
+
+const crate = createCrate({ root: $("crate"), library: createLibrary((path) => spotify.api(path)), onPlay: playFromCrate });
 
 async function connect() {
   if (!config.spotifyClientId) {
-    toast("Add your Spotify Client ID to .env, then restart the server.");
-    openDrawer();
+    toast("This copy of the room has no Spotify Client ID yet. The README has the steps.");
+    openDrawer("settings-drawer");
     return;
   }
   location.href = await spotify.loginUrl();
+}
+
+function disconnect() {
+  spotify.signOut();
+  showSignedOut();
+  toast("Disconnected. Spotify is no longer linked to this browser.");
 }
 
 $("play").addEventListener("click", togglePlayback);
@@ -370,6 +514,13 @@ $("seek").addEventListener("change", () => {
   state.scrubbing = false;
   if (!state.view) return;
   const position = Math.round(($("seek").value / 1000) * state.view.durationMs);
+  if (state.view.here || state.view.demo) {
+    state.view = { ...state.view, progressMs: position };
+    state.receivedAt = Date.now();
+    render();
+    if (state.view.here) here((player) => player.seek(position));
+    return;
+  }
   command(`/me/player/seek?position_ms=${position}`, "PUT", { progressMs: position });
 });
 $("seek").addEventListener("blur", () => { state.scrubbing = false; });
@@ -378,12 +529,38 @@ $("lyrics-toggle").addEventListener("click", toggleLyrics);
 $("lyrics-toggle").setAttribute("aria-pressed", lyrics.on);
 $("spotify-connect").addEventListener("click", connect);
 $("spotify-connect-drawer").addEventListener("click", connect);
-$("settings-toggle").addEventListener("click", openDrawer);
-$("settings-close").addEventListener("click", closeDrawer);
-$("drawer-backdrop").addEventListener("click", closeDrawer);
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDrawer(); });
+$("spotify-disconnect").addEventListener("click", disconnect);
+$("crate-toggle").addEventListener("click", openCrate);
+$("play-here").addEventListener("click", resumeHere);
+$("shuffle").addEventListener("click", () => here((player) => player.setShuffle(!state.view.shuffle)));
+$("repeat").addEventListener("click", () => here((player) => player.setRepeat((state.view.repeat + 1) % 3)));
+$("volume").value = volume * 100;
+$("volume").style.setProperty("--progress", `${volume * 100}%`);
+$("volume").addEventListener("input", () => {
+  volume = $("volume").value / 100;
+  localStorage.setItem("volume", volume);
+  $("volume").style.setProperty("--progress", `${volume * 100}%`);
+  web?.setVolume(volume);
+});
+$("surprises-toggle").checked = surprisesOn();
+$("surprises-toggle").addEventListener("change", toggleSurprises);
+$("settings-toggle").addEventListener("click", () => openDrawer("settings-drawer"));
+document.querySelectorAll(".drawer-close").forEach((button) => button.addEventListener("click", closeDrawers));
+$("drawer-backdrop").addEventListener("click", closeDrawers);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") return closeDrawers();
+  if (event.target.closest("input, button, a, textarea") || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === " ") { event.preventDefault(); togglePlayback(); }
+  if (event.key === "ArrowRight") skip("next");
+  if (event.key === "ArrowLeft") skip("previous");
+  if (event.key === "/") { event.preventDefault(); openCrate(); }
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-setInterval(() => { if (state.view?.isPlaying) drawProgress(); }, 500);
+setInterval(() => {
+  if (!state.view?.isPlaying) return;
+  if (state.view.demo && estimateProgress(state.view, state.receivedAt, Date.now()) >= state.view.durationMs) return skip("next");
+  drawProgress();
+}, 500);
 setInterval(() => { if (state.view?.isPlaying) drawLyrics(); }, 100);
 
 /* ---------- Start ---------- */
@@ -393,8 +570,9 @@ try {
 } catch (error) {
   toast(errorMessage(error));
 }
-if (location.search) history.replaceState({}, "", location.pathname);
+if (location.search) history.replaceState({}, "", location.pathname + location.hash);
 showConnection();
 render();
 poll();
+startWebPlayer();
 openRoom();
